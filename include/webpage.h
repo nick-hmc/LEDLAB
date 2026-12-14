@@ -112,8 +112,8 @@ const char INDEX_HTML[] PROGMEM = R"HTML(<!DOCTYPE html>
   <div class="col" id="sched">
   <div class="card">
     <div class="lbl">Openingstijden lab</div>
-    <div class="row"><button id="schedEn">Aan</button>
-      <span style="width:auto">Nachtstand</span><input type="range" id="night" min="0" max="120"></div>
+    <div class="row"><span>Rooster</span><button id="schedEn" style="min-width:60px">Aan</button></div>
+    <div class="row"><span>Nachtstand</span><input type="range" id="night" min="0" max="120"></div>
     <div class="week" id="week"></div>
     <div class="two"><button id="saveWeek">Opslaan</button></div>
     <div class="two"><button id="showOpen">Opening bekijken</button><button id="showClose">Sluiting bekijken</button></div>
