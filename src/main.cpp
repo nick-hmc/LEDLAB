@@ -324,6 +324,63 @@ void defaultSchedule() {
   sched[5][0] = { hm(8, 30), hm(17, 0) };   // vrijdag
 }
 
+// --- Vakanties -------------------------------------------------------
+// Op deze dagen is het lab dicht en blijft het paneel uit. Aan te passen op de
+// webpagina. Standaard: HMC Rotterdam 2026-2027 (hmcollege.nl/schoolvakanties).
+struct Holiday { int32_t from, to; char name[24]; };   // dagnummers, t/m
+static const int MAX_HOLIDAYS = 16;
+Holiday holidays[MAX_HOLIDAYS];
+int     holidayCount = 0;
+
+int32_t dayNumber(int y, int m, int d) {    // dagen sinds 1 januari 1970
+  int32_t yy = y - (m <= 2);
+  int32_t doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+  return yy * 365 + yy / 4 - yy / 100 + yy / 400 + doy - 719468;
+}
+
+struct tm dayToTm(int32_t day) {
+  time_t t = (time_t)day * 86400;
+  struct tm out;
+  gmtime_r(&t, &out);
+  return out;
+}
+
+void addHoliday(int32_t from, int32_t to, const char* name) {
+  if (holidayCount >= MAX_HOLIDAYS || from <= 0 || to < from) return;
+  Holiday& h = holidays[holidayCount++];
+  h.from = from; h.to = to;
+  size_t n = 0;
+  for (const char* p = name; *p && n < sizeof(h.name) - 1; p++) {
+    uint8_t ch = *p;                         // geen tekens die JSON of HTML breken
+    h.name[n++] = (ch < 32 || strchr("\"\\<>&,;", ch)) ? ' ' : *p;
+  }
+  // geen half UTF-8-teken achterlaten als de naam is afgekapt
+  if (n == sizeof(h.name) - 1) {
+    size_t k = n;
+    while (k > 0 && ((uint8_t)h.name[k - 1] & 0xC0) == 0x80) k--;
+    if (k > 0 && (uint8_t)h.name[k - 1] >= 0xC0) n = k - 1;
+  }
+  h.name[n] = 0;
+}
+
+void defaultHolidays() {
+  holidayCount = 0;
+  addHoliday(dayNumber(2026, 10, 19), dayNumber(2026, 10, 23), "Herfstvakantie");
+  addHoliday(dayNumber(2026, 12, 21), dayNumber(2027, 1, 1),   "Kerstvakantie");
+  addHoliday(dayNumber(2027, 2, 22),  dayNumber(2027, 2, 26),  "Voorjaarsvakantie");
+  addHoliday(dayNumber(2027, 3, 26),  dayNumber(2027, 3, 26),  "Goede Vrijdag");
+  addHoliday(dayNumber(2027, 3, 28),  dayNumber(2027, 3, 29),  "Pasen");
+  addHoliday(dayNumber(2027, 4, 26),  dayNumber(2027, 5, 7),   "Meivakantie");
+  addHoliday(dayNumber(2027, 5, 16),  dayNumber(2027, 5, 17),  "Pinksteren");
+  addHoliday(dayNumber(2027, 7, 12),  dayNumber(2027, 8, 27),  "Zomervakantie");
+}
+
+const Holiday* holidayOn(int32_t day) {
+  for (int i = 0; i < holidayCount; i++)
+    if (day >= holidays[i].from && day <= holidays[i].to) return &holidays[i];
+  return nullptr;
+}
+
 bool timeValid() { return time(nullptr) > 1700000000; }
 
 enum LabPhase : uint8_t { LAB_UNKNOWN, LAB_CLOSED, LAB_PREOPEN, LAB_OPEN, LAB_LASTCALL };
@@ -333,6 +390,8 @@ struct LabStatus {
   float    secsToClose = 0;      // als open
   float    secsToOpen = 0;       // als gesloten
   int      nextDay = -1;         // tm_wday van volgende opening
+  int32_t  today = 0, nextDate = 0;   // dagnummers
+  const Holiday* holiday = nullptr;   // vakantie van vandaag
   uint16_t nextStart = 0, closeAt = 0;
 };
 
@@ -344,7 +403,10 @@ LabStatus computeStatus() {
   localtime_r(&t, &now);
   float m = now.tm_hour * 60 + now.tm_min + now.tm_sec / 60.0f;
 
-  for (auto& sl : sched[now.tm_wday]) {
+  ls.today = dayNumber(now.tm_year + 1900, now.tm_mon + 1, now.tm_mday);
+  ls.holiday = holidayOn(ls.today);
+
+  if (!ls.holiday) for (auto& sl : sched[now.tm_wday]) {
     if (sl.start < sl.end && m >= sl.start && m < sl.end) {
       ls.secsToClose = (sl.end - m) * 60;
       ls.closeAt = sl.end;
@@ -352,8 +414,9 @@ LabStatus computeStatus() {
       return ls;
     }
   }
-  // Volgende opening zoeken (vandaag later, of de komende 7 dagen)
-  for (int d = 0; d < 8; d++) {
+  // Volgende opening zoeken (vandaag later, of de komende maanden)
+  for (int d = 0; d < 100; d++) {
+    if (holidayOn(ls.today + d)) continue;
     int wd = (now.tm_wday + d) % 7;
     uint16_t best = 0xFFFF;
     for (auto& sl : sched[wd]) {
@@ -363,6 +426,7 @@ LabStatus computeStatus() {
     }
     if (best != 0xFFFF) {
       ls.nextDay = wd;
+      ls.nextDate = ls.today + d;
       ls.nextStart = best;
       ls.secsToOpen = (d * 1440 + best - m) * 60;
       break;
@@ -373,7 +437,7 @@ LabStatus computeStatus() {
 }
 
 String statusText(const LabStatus& ls) {
-  char buf[96];
+  char buf[128];
   if (!schedEnabled) return "Rooster staat uit";
   if (ls.phase == LAB_UNKNOWN) return "Tijd nog onbekend";
   if (ls.phase == LAB_OPEN || ls.phase == LAB_LASTCALL) {
@@ -381,8 +445,15 @@ String statusText(const LabStatus& ls) {
     snprintf(buf, sizeof(buf), "Lab open · sluit om %02d:%02d (nog %du %02dm)",
              ls.closeAt / 60, ls.closeAt % 60, mins / 60, mins % 60);
   } else if (ls.nextDay >= 0) {
-    snprintf(buf, sizeof(buf), "Lab gesloten · opent %s %02d:%02d", DAY_SHORT[ls.nextDay],
-             ls.nextStart / 60, ls.nextStart % 60);
+    static const char* MONTHS[12] = { "jan", "feb", "mrt", "apr", "mei", "jun",
+                                      "jul", "aug", "sep", "okt", "nov", "dec" };
+    char date[12] = "";
+    if (ls.nextDate - ls.today >= 7) {
+      struct tm n = dayToTm(ls.nextDate);
+      snprintf(date, sizeof(date), " %d %s", n.tm_mday, MONTHS[n.tm_mon]);
+    }
+    snprintf(buf, sizeof(buf), "%s · opent %s%s %02d:%02d", ls.holiday ? ls.holiday->name : "Lab gesloten",
+             DAY_SHORT[ls.nextDay], date, ls.nextStart / 60, ls.nextStart % 60);
   } else {
     snprintf(buf, sizeof(buf), "Lab gesloten");
   }
@@ -511,6 +582,14 @@ bool renderSchedule() {
   }
   lastPhase = ls.phase;
 
+  // In een vakantie duurt het lang tot de volgende wissel: handbediening
+  // vervalt daarom om middernacht.
+  static int32_t lastDay = 0;
+  if (ls.today != lastDay) {
+    if (lastDay && ls.holiday) manualOverride = false;
+    lastDay = ls.today;
+  }
+
   if (isOpen) {
     time_t t = time(nullptr);
     struct tm now;
@@ -523,7 +602,10 @@ bool renderSchedule() {
 
   if (manualOverride) return false;
   switch (ls.phase) {
-    case LAB_CLOSED:   renderNight();        return true;
+    case LAB_CLOSED:
+      if (ls.holiday) fill_solid(frame, NUM_SLOTS, CRGB::Black);   // vakantie: uit
+      else renderNight();
+      return true;
     case LAB_PREOPEN:  renderPreOpen(ls);    return true;
     case LAB_LASTCALL: renderHourglass(ls);  return true;
     default:           return false;          // open: gewone modus
@@ -681,6 +763,8 @@ void saveState() {
   prefs.putBytes("sched", sched, sizeof(sched));
   prefs.putBool("schedEn", schedEnabled);
   prefs.putUChar("nightBri", nightBri);
+  prefs.putBytes("hol", holidays, sizeof(holidays));
+  prefs.putUChar("holN", holidayCount);
   dirty = false;
 }
 
@@ -698,6 +782,11 @@ void loadState() {
   if (prefs.getBytesLength("sched") == sizeof(sched)) prefs.getBytes("sched", sched, sizeof(sched));
   schedEnabled = prefs.getBool("schedEn", true);
   nightBri = prefs.getUChar("nightBri", nightBri);
+  defaultHolidays();
+  if (prefs.getBytesLength("hol") == sizeof(holidays)) {
+    prefs.getBytes("hol", holidays, sizeof(holidays));
+    holidayCount = min<int>(prefs.getUChar("holN", 0), MAX_HOLIDAYS);
+  }
 }
 
 // ---------------------------------------------------------------------
@@ -726,7 +815,7 @@ String hex(const CRGB& c) {
 
 void sendState() {
   String j;
-  j.reserve(1400);
+  j.reserve(2800);
   j += "{\"mode\":"; j += st.mode;
   j += ",\"bri\":";  j += st.bri;
   j += ",\"speed\":"; j += st.speed;
@@ -752,6 +841,15 @@ void sendState() {
     if (d) j += ",";
     j += "["; j += sched[d][0].start; j += ","; j += sched[d][0].end; j += ",";
     j += sched[d][1].start; j += ","; j += sched[d][1].end; j += "]";
+  }
+  j += "]";
+  j += ",\"holidays\":[";
+  for (int i = 0; i < holidayCount; i++) {
+    struct tm a = dayToTm(holidays[i].from), b = dayToTm(holidays[i].to);
+    char h[96];
+    snprintf(h, sizeof(h), "%s[\"%04d-%02d-%02d\",\"%04d-%02d-%02d\",\"", i ? "," : "",
+             a.tm_year + 1900, a.tm_mon + 1, a.tm_mday, b.tm_year + 1900, b.tm_mon + 1, b.tm_mday);
+    j += h; j += holidays[i].name; j += "\"]";
   }
   j += "]";
   j += ",\"modes\":[";
@@ -859,6 +957,27 @@ void setupRoutes() {
           for (int k = 0; k < 2; k++) sched[d][k] = { v[d * 4 + k * 2], v[d * 4 + k * 2 + 1] };
       }
       manualOverride = false;
+    }
+    markDirty();
+    sendState();
+  });
+
+  // Vakanties opslaan. h = regels "jjjj-mm-dd,jjjj-mm-dd,naam", gescheiden door ;
+  server.on("/api/holidays", HTTP_POST, []() {
+    if (!server.hasArg("h")) { server.send(400, "text/plain", "h ontbreekt"); return; }
+    String all = server.arg("h");
+    holidayCount = 0;
+    int from = 0;
+    while (from < (int)all.length()) {
+      int end = all.indexOf(';', from);
+      if (end < 0) end = all.length();
+      String one = all.substring(from, end);
+      int y1, m1, d1, y2, m2, d2, used = 0;
+      if (sscanf(one.c_str(), "%d-%d-%d,%d-%d-%d,%n", &y1, &m1, &d1, &y2, &m2, &d2, &used) == 6 && used > 0 &&
+          y1 > 2000 && y1 < 2100 && y2 > 2000 && y2 < 2100 &&
+          m1 >= 1 && m1 <= 12 && m2 >= 1 && m2 <= 12 && d1 >= 1 && d1 <= 31 && d2 >= 1 && d2 <= 31)
+        addHoliday(dayNumber(y1, m1, d1), dayNumber(y2, m2, d2), one.c_str() + used);
+      from = end + 1;
     }
     markDirty();
     sendState();
@@ -1028,10 +1147,7 @@ time_t httpTime() {
     const char* p = strstr(names, mon);
     if (!p) break;
     int mo = (p - names) / 3 + 1;
-    long yy = y - (mo <= 2);                  // dagen sinds 1 januari 1970
-    long doy = (153 * (mo + (mo > 2 ? -3 : 9)) + 2) / 5 + d - 1;
-    long days = yy * 365 + yy / 4 - yy / 100 + yy / 400 + doy - 719468;
-    result = (time_t)days * 86400 + h * 3600 + m * 60 + s;
+    result = (time_t)dayNumber(y, mo, d) * 86400 + h * 3600 + m * 60 + s;
     break;
   }
   http.stop();

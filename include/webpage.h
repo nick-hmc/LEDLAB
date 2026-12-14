@@ -42,6 +42,15 @@ const char INDEX_HTML[] PROGMEM = R"HTML(<!DOCTYPE html>
   .rng{display:flex;gap:4px;align-items:center}
   .rng input{flex:1;min-width:0;background:#2c2520;color:var(--txt);border:1px solid var(--line);border-radius:8px;padding:6px 4px;font:inherit;font-size:13px}
   .rng input::-webkit-calendar-picker-indicator{display:none}
+  summary{cursor:pointer;display:flex;justify-content:space-between;align-items:baseline;gap:10px}
+  summary .lbl{margin:0} summary .lbl::before{content:'▸ '} details[open] summary .lbl::before{content:'▾ '}
+  summary::-webkit-details-marker{display:none}
+  #holNext{font-size:13px;color:var(--mut);text-align:right}
+  .hol{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+  .hol input{flex:1 1 118px;min-width:0;background:#2c2520;color:var(--txt);color-scheme:dark;border:1px solid var(--line);border-radius:8px;padding:6px;font:inherit;font-size:13px}
+  @media (min-width:900px){.hol input.nm{flex:2 1 130px}}
+  @media (max-width:899px){.hol input.nm{flex-basis:100%}}
+  .hol button{padding:4px 11px}
   .two{display:flex;gap:8px;margin-top:10px}.two button{flex:1}
   [hidden]{display:none!important}
   .col{display:contents}   /* telefoon: alles onder elkaar */
@@ -107,6 +116,13 @@ const char INDEX_HTML[] PROGMEM = R"HTML(<!DOCTYPE html>
       <span id="autoMinTxt" style="width:60px;white-space:nowrap">5 min</span>
     </div>
   </div>
+
+  <details class="card">
+    <summary><span class="lbl">Vakanties</span> <span id="holNext"></span></summary>
+    <div id="hols"></div>
+    <div class="two"><button id="holAdd">Toevoegen</button><button id="holSave">Opslaan</button></div>
+    <p class="hint">Tijdens een vakantie is het lab dicht en blijft het paneel uit. Einddatum telt mee.</p>
+  </details>
   </div>
 
   <div class="col" id="sched">
@@ -176,7 +192,7 @@ function apply(s){
   $('schedEn').textContent = S.sched ? 'Aan' : 'Uit';
   $('schedEn').classList.toggle('on', S.sched);
   if(document.activeElement!==$('night')) $('night').value = S.nightBri;
-  fillWeek();
+  fillWeek(); fillHols();
   const paint = S.mode===PAINT;
   $('paintTools').hidden = !paint;
   $('hint').textContent = paint ? 'Teken door over de vakjes te vegen' :
@@ -248,6 +264,40 @@ $('saveWeek').onclick = ()=>{
   for(let d=0; d<7; d++) for(let k=0;k<2;k++){ const a=toMin($(`t${d}_${k}_s`).value), b=toMin($(`t${d}_${k}_e`).value); v.push(a<b?a:0, a<b?b:0); }
   weekDirty=false; post('/api/schedule',{w:v.join(',')});
   $('saveWeek').textContent='Opgeslagen ✓'; setTimeout(()=>$('saveWeek').textContent='Opslaan',1500);
+};
+
+// --- vakanties ---
+let holDirty = false, holSeen = '';
+function holRow(a='',b='',n=''){
+  const r=document.createElement('div'); r.className='hol';
+  r.innerHTML='<input class="nm" maxlength="23" placeholder="Naam"><input type="date"><input type="date"><button title="Verwijderen">✕</button>';
+  const i=r.querySelectorAll('input'); i[0].value=n; i[1].value=a; i[2].value=b;
+  i[1].onchange=()=>{ if(!i[2].value || i[2].value<i[1].value) i[2].value=i[1].value; };
+  r.querySelector('button').onclick=()=>{ r.remove(); holDirty=true; };
+  $('hols').appendChild(r);
+}
+function fillHols(){
+  if(!S.holidays) return;
+  const d=new Date(), today=new Date(d-d.getTimezoneOffset()*6e4).toISOString().slice(0,10);
+  const nx=[...S.holidays].sort((x,y)=>x[0]<y[0]?-1:1).find(h=>h[1]>=today);
+  const nl=x=>new Date(x+'T12:00').toLocaleDateString('nl-NL',{day:'numeric',month:'short'});
+  $('holNext').textContent = !nx ? 'geen gepland' : nx[0]<=today ? `nu: ${nx[2]} t/m ${nl(nx[1])}` : `${nx[2]} vanaf ${nl(nx[0])}`;
+  const key=JSON.stringify(S.holidays);
+  if(holDirty || key===holSeen) return;   // niet overschrijven tijdens het typen
+  holSeen=key; $('hols').innerHTML=''; S.holidays.forEach(h=>holRow(...h));
+}
+$('hols').addEventListener('input', ()=>holDirty=true);
+$('holAdd').onclick = ()=>{ holDirty=true; holRow(); };
+$('holSave').onclick = ()=>{
+  const rows=[...document.querySelectorAll('.hol')].map(r=>[...r.querySelectorAll('input')].map(i=>i.value));
+  const bad = rows.some(([n,a,b])=>(n||a||b) && (!a||!b||b<a));
+  const list = rows.filter(([n,a,b])=>a&&b);
+  const say=t=>{ $('holSave').textContent=t; setTimeout(()=>$('holSave').textContent='Opslaan',2500); };
+  if(bad) return say('Datums kloppen niet');
+  if(list.length>16) return say('Maximaal 16');
+  holDirty=false; holSeen='';
+  post('/api/holidays',{h:list.map(([n,a,b])=>[a,b,(n||'Vakantie').replace(/[,;]/g,' ')].join(',')).join(';')});
+  say('Opgeslagen ✓');
 };
 $('schedEn').onclick = ()=>post('/api/schedule',{en:S.sched?0:1});
 $('night').onchange = e=>post('/api/schedule',{night:e.target.value});

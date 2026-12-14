@@ -67,6 +67,8 @@ Wat je ziet:
 - **Het laatste halfuur** loopt een zandloper leeg: het aantal brandende vakjes is de tijd die nog over is, en de kleur gaat van groen via oranje naar rood. De laatste 5 minuten knippert hij zacht.
 - **Bij sluiting** komt er een zonsondergang en daarna de nachtstand.
 
+**Vakanties.** Tijdens een schoolvakantie is het lab dicht en blijft het paneel helemaal uit. Standaard staan de vakanties van HMC Rotterdam voor 2026-2027 erin ([bron](https://hmcollege.nl/schoolvakanties/)). Je past ze aan op de webpagina onder *Vakanties*. Iemand die het paneel in een vakantie met de hand aanzet, ziet het om middernacht weer uitgaan.
+
 De tijden pas je aan op de webpagina. Met *Opening bekijken* en *Sluiting bekijken* zie je de shows meteen. Als iemand tijdens sluitingstijd iets aanpast, blijft dat staan tot de volgende wissel van het rooster. De knop *Terug naar rooster* zet het meteen terug.
 
 De tijd komt via internet als de ESP32 op het IoT-netwerk zit: via NTP, of via een website als het netwerk NTP blokkeert. In hotspot-modus neemt hij de tijd over van de telefoon die de pagina opent.
