@@ -1,0 +1,841 @@
+#include <Arduino.h>
+// =====================================================================
+//  LedLab - interactieve firmware voor de ledopstelling in het lab
+//
+//  Hardware : Adafruit HUZZAH32 Feather (ESP32) + adresseerbare ledstrip
+//  Bediening: webpagina via wifi (telefoon/laptop)
+//
+//  PlatformIO-project: zie platformio.ini en README.md
+//  Instellingen staan in include/config.h, wifi in include/secrets.h
+// =====================================================================
+#include <FastLED.h>
+#include <WiFi.h>
+#include <WebServer.h>
+#include <DNSServer.h>
+#include <ESPmDNS.h>
+#include <Preferences.h>
+#include <ArduinoOTA.h>
+
+#include "config.h"
+#include "webpage.h"
+
+// ---------------------------------------------------------------------
+//  Afgeleide constanten
+// ---------------------------------------------------------------------
+static const int NUM_SLOTS = GRID_COLS * GRID_ROWS;
+static const int NUM_LEDS  = LED_OFFSET + NUM_SLOTS * LEDS_PER_SLOT;
+
+CRGB leds[NUM_LEDS];
+CRGB frame[NUM_SLOTS];   // wat elke sleuf toont (index = r * GRID_COLS + c)
+CRGB paint[NUM_SLOTS];   // tekening voor modus "Tekenen"
+
+// ---------------------------------------------------------------------
+//  Modi
+// ---------------------------------------------------------------------
+enum Mode : uint8_t {
+  M_SOLID = 0, M_BREATHE, M_RAINBOW, M_WAVE, M_TWINKLE,
+  M_RAIN, M_FIRE, M_SNAKE, M_PAINT, M_TEST, M_COUNT
+};
+static const char* MODE_NAMES[M_COUNT] = {
+  "Vast", "Ademen", "Regenboog", "Golf", "Sterren",
+  "Regen", "Vuur", "Slang", "Tekenen", "Test"
+};
+
+// ---------------------------------------------------------------------
+//  Toestand (wordt bewaard in flash)
+// ---------------------------------------------------------------------
+struct State {
+  uint8_t mode   = M_WAVE;
+  uint8_t bri    = 160;     // 0..255
+  uint8_t speed  = 50;      // 1..100
+  CRGB    color  = CRGB(255, 140, 40);  // warm wit/oranje
+  bool    autoCycle = false;
+  uint8_t autoMinutes = 5;
+} st;
+
+Preferences prefs;
+bool     dirty = false;
+uint32_t dirtySince = 0;
+
+void markDirty() { dirty = true; dirtySince = millis(); }
+
+// ---------------------------------------------------------------------
+//  Indeling: sleuf (kolom, rij) -> index op de strip
+// ---------------------------------------------------------------------
+int slotChainIndex(int c, int r) {
+#if COLUMN_MAJOR
+  int line = c, pos = r, len = GRID_ROWS;
+#else
+  int line = r, pos = c, len = GRID_COLS;
+#endif
+#if SERPENTINE
+  if (line & 1) pos = len - 1 - pos;
+#endif
+  return line * len + pos;
+}
+
+int gridIndex(int c, int r) { return r * GRID_COLS + c; }
+
+void pushFrameToStrip() {
+  for (int r = 0; r < GRID_ROWS; r++) {
+    for (int c = 0; c < GRID_COLS; c++) {
+      int start = LED_OFFSET + slotChainIndex(c, r) * LEDS_PER_SLOT;
+      for (int k = 0; k < LEDS_PER_SLOT; k++) leds[start + k] = frame[gridIndex(c, r)];
+    }
+  }
+  FastLED.setBrightness(st.bri);
+  FastLED.show();
+}
+
+// ---------------------------------------------------------------------
+//  Rimpels: tik op een sleuf -> kring van licht die uitdijt
+// ---------------------------------------------------------------------
+struct Ripple { float c, r; uint32_t start; uint8_t hue; bool active; };
+static const int MAX_RIPPLES = 8;
+Ripple ripples[MAX_RIPPLES];
+
+void addRipple(int c, int r) {
+  int slot = 0; uint32_t oldest = UINT32_MAX;
+  for (int i = 0; i < MAX_RIPPLES; i++) {
+    if (!ripples[i].active) { slot = i; break; }
+    if (ripples[i].start < oldest) { oldest = ripples[i].start; slot = i; }
+  }
+  ripples[slot] = { (float)c, (float)r, millis(), (uint8_t)random8(), true };
+}
+
+void renderRipples() {
+  const uint32_t now = millis();
+  const float LIFE = 1800.0f;            // ms
+  const float SPEED = 1.0f / 140.0f;     // sleuven per ms
+  for (int i = 0; i < MAX_RIPPLES; i++) {
+    Ripple& rp = ripples[i];
+    if (!rp.active) continue;
+    float age = now - rp.start;
+    if (age > LIFE) { rp.active = false; continue; }
+    float radius = age * SPEED;
+    float fade = 1.0f - age / LIFE;
+    for (int r = 0; r < GRID_ROWS; r++) {
+      for (int c = 0; c < GRID_COLS; c++) {
+        float d = sqrtf((c - rp.c) * (c - rp.c) + (r - rp.r) * (r - rp.r));
+        float ring = 1.0f - fabsf(d - radius);
+        if (ring <= 0) continue;
+        uint8_t v = (uint8_t)(255 * ring * fade);
+        frame[gridIndex(c, r)] += CHSV(rp.hue, 200, v);
+      }
+    }
+  }
+}
+
+// ---------------------------------------------------------------------
+//  Animaties
+// ---------------------------------------------------------------------
+float phase = 0;          // loopt op met snelheid
+inline uint8_t ph8(float x) { return (uint8_t)((uint32_t)x); }  // veilig naar 0..255
+uint32_t lastFrameMs = 0;
+
+uint8_t twinkle[NUM_SLOTS];
+uint8_t twinkleHue[NUM_SLOTS];
+uint8_t heat[GRID_COLS][GRID_ROWS];
+float   drop[GRID_COLS];
+float   dropSpeed[GRID_COLS];
+
+void renderSolid() {
+  fill_solid(frame, NUM_SLOTS, st.color);
+}
+
+void renderBreathe() {
+  uint8_t v = sin8(ph8(phase * 0.6f));
+  v = scale8(v, 220) + 35;  // nooit helemaal uit
+  for (int i = 0; i < NUM_SLOTS; i++) { frame[i] = st.color; frame[i].nscale8_video(v); }
+}
+
+void renderRainbow() {
+  uint8_t base = ph8(phase);
+  for (int r = 0; r < GRID_ROWS; r++)
+    for (int c = 0; c < GRID_COLS; c++)
+      frame[gridIndex(c, r)] = CHSV(base + r * 14 + c * 6, 230, 255);
+}
+
+void renderWave() {
+  uint8_t base = ph8(phase * 1.5f);
+  for (int r = 0; r < GRID_ROWS; r++) {
+    for (int c = 0; c < GRID_COLS; c++) {
+      uint8_t v = sin8(base - r * 30 - c * 10);
+      v = scale8(v, 230) + 25;
+      CRGB px = st.color; px.nscale8_video(v);
+      frame[gridIndex(c, r)] = px;
+    }
+  }
+}
+
+void renderTwinkle() {
+  uint8_t chance = 4 + st.speed / 6;
+  for (int i = 0; i < NUM_SLOTS; i++) {
+    twinkle[i] = qsub8(twinkle[i], 3 + st.speed / 20);
+    if (random8() < chance && twinkle[i] < 20) {
+      twinkle[i] = 255;
+      twinkleHue[i] = random8(3) == 0 ? random8() : 0;  // soms een kleurtje
+    }
+    CRGB base = st.color; base.nscale8_video(25);
+    CRGB spark = twinkleHue[i] ? CRGB(CHSV(twinkleHue[i], 180, twinkle[i]))
+                               : CRGB(st.color).nscale8_video(twinkle[i]);
+    frame[i] = base + spark;
+  }
+}
+
+void renderRain() {
+  fadeToBlackBy(frame, NUM_SLOTS, 40 + st.speed);
+  float step = 0.02f + st.speed * 0.004f;
+  for (int c = 0; c < GRID_COLS; c++) {
+    drop[c] += step * dropSpeed[c];
+    if (drop[c] > GRID_ROWS + 3) {           // nieuwe druppel
+      drop[c] = -random8(0, 6);
+      dropSpeed[c] = 0.6f + random8(0, 100) / 100.0f;
+    }
+    int r = (int)drop[c];
+    if (r >= 0 && r < GRID_ROWS) frame[gridIndex(c, r)] = st.color;
+  }
+}
+
+void renderFire() {
+  // Fire2012-variant per kolom; vuur komt van onderen (rij GRID_ROWS-1)
+  uint8_t cooling = 55, sparking = 90 + st.speed;
+  for (int c = 0; c < GRID_COLS; c++) {
+    for (int r = 0; r < GRID_ROWS; r++)
+      heat[c][r] = qsub8(heat[c][r], random8(0, ((cooling * 10) / GRID_ROWS) + 2));
+    for (int r = 0; r < GRID_ROWS - 2; r++)  // warmte stijgt (naar rij 0)
+      heat[c][r] = (heat[c][r + 1] + heat[c][r + 2] + heat[c][r + 2]) / 3;
+    if (random8() < sparking) {
+      int y = GRID_ROWS - 1 - random8(2);
+      heat[c][y] = qadd8(heat[c][y], random8(160, 255));
+    }
+    for (int r = 0; r < GRID_ROWS; r++)
+      frame[gridIndex(c, r)] = HeatColor(heat[c][r]);
+  }
+}
+
+void renderSnake() {
+  // Slang volgt een zigzagpad door het raster
+  fadeToBlackBy(frame, NUM_SLOTS, 60);
+  int len = 6;
+  int head = ((int)(phase / 8)) % NUM_SLOTS;
+  for (int k = 0; k < len; k++) {
+    int p = (head - k + NUM_SLOTS) % NUM_SLOTS;
+    int r = p / GRID_COLS;
+    int c = (r & 1) ? GRID_COLS - 1 - (p % GRID_COLS) : p % GRID_COLS;
+    uint8_t v = 255 - k * (255 / len);
+    frame[gridIndex(c, r)] = CHSV(ph8(phase / 4) + k * 6, 220, v);
+  }
+}
+
+void renderPaint() {
+  memcpy(frame, paint, sizeof(frame));
+}
+
+void renderTest() {
+  // Licht de sleuven één voor één op, rij voor rij van linksboven.
+  // Als de indeling in config.h klopt, zie je dat op het paneel ook zo.
+  int k = (millis() / 400) % NUM_SLOTS;
+  for (int i = 0; i < NUM_SLOTS; i++) frame[i] = CRGB(8, 8, 8);
+  frame[0] = CRGB(0, 40, 0);         // linksboven altijd groen
+  frame[k] = CRGB::White;
+}
+
+
+// ---------------------------------------------------------------------
+//  Openingstijden van het lab
+//
+//  - Gesloten       : nachtstand (zacht gloeiend, of uit)
+//  - 15 min vóór open: de sleuven gaan één voor één aan ("opwarmen")
+//  - Open gaat       : zonsopgang-show, daarna de gekozen modus
+//  - Elk heel uur    : een regenboogveeg van boven naar beneden
+//  - Laatste 30 min  : zandloper die leegloopt (groen -> oranje -> rood)
+//  - Sluiten         : zonsondergang-show, daarna nachtstand
+//
+//  Wie tijdens sluitingstijd iets op de webpagina doet, krijgt de
+//  bediening tot de volgende wissel van het rooster ("handmatig").
+// ---------------------------------------------------------------------
+#include <time.h>
+#include <sys/time.h>
+
+struct Slot { uint16_t start, end; };       // minuten na middernacht, start==end = geen
+Slot sched[7][2];                           // index = tm_wday (0 = zondag)
+bool    schedEnabled = true;
+uint8_t nightBri = 40;                      // 0 = helemaal uit 's nachts
+bool    manualOverride = false;
+
+static const char* DAY_SHORT[7] = { "zo", "ma", "di", "wo", "do", "vr", "za" };
+
+void defaultSchedule() {
+  memset(sched, 0, sizeof(sched));
+  auto hm = [](int h, int m) { return (uint16_t)(h * 60 + m); };
+  sched[1][0] = { hm(10, 0), hm(17, 0) };   // maandag
+  sched[1][1] = { hm(18, 0), hm(21, 0) };
+  sched[2][0] = { hm(8, 30), hm(17, 0) };   // dinsdag
+  sched[3][0] = { hm(8, 30), hm(17, 0) };   // woensdag
+  sched[4][0] = { hm(9, 30), hm(17, 0) };   // donderdag
+  sched[5][0] = { hm(8, 30), hm(17, 0) };   // vrijdag
+}
+
+bool timeValid() { return time(nullptr) > 1700000000; }
+
+enum LabPhase : uint8_t { LAB_UNKNOWN, LAB_CLOSED, LAB_PREOPEN, LAB_OPEN, LAB_LASTCALL };
+
+struct LabStatus {
+  LabPhase phase = LAB_UNKNOWN;
+  float    secsToClose = 0;      // als open
+  float    secsToOpen = 0;       // als gesloten
+  int      nextDay = -1;         // tm_wday van volgende opening
+  uint16_t nextStart = 0, closeAt = 0;
+};
+
+LabStatus computeStatus() {
+  LabStatus ls;
+  if (!timeValid()) return ls;
+  time_t t = time(nullptr);
+  struct tm now;
+  localtime_r(&t, &now);
+  float m = now.tm_hour * 60 + now.tm_min + now.tm_sec / 60.0f;
+
+  for (auto& sl : sched[now.tm_wday]) {
+    if (sl.start < sl.end && m >= sl.start && m < sl.end) {
+      ls.secsToClose = (sl.end - m) * 60;
+      ls.closeAt = sl.end;
+      ls.phase = ls.secsToClose <= 30 * 60 ? LAB_LASTCALL : LAB_OPEN;
+      return ls;
+    }
+  }
+  // Volgende opening zoeken (vandaag later, of de komende 7 dagen)
+  for (int d = 0; d < 8; d++) {
+    int wd = (now.tm_wday + d) % 7;
+    uint16_t best = 0xFFFF;
+    for (auto& sl : sched[wd]) {
+      if (sl.start >= sl.end) continue;
+      if (d == 0 && sl.start <= m) continue;
+      if (sl.start < best) best = sl.start;
+    }
+    if (best != 0xFFFF) {
+      ls.nextDay = wd;
+      ls.nextStart = best;
+      ls.secsToOpen = (d * 1440 + best - m) * 60;
+      break;
+    }
+  }
+  ls.phase = (ls.nextDay >= 0 && ls.secsToOpen <= 15 * 60) ? LAB_PREOPEN : LAB_CLOSED;
+  return ls;
+}
+
+String statusText(const LabStatus& ls) {
+  char buf[96];
+  if (!schedEnabled) return "Rooster staat uit";
+  if (ls.phase == LAB_UNKNOWN) return "Tijd nog onbekend";
+  if (ls.phase == LAB_OPEN || ls.phase == LAB_LASTCALL) {
+    int mins = (int)(ls.secsToClose / 60);
+    snprintf(buf, sizeof(buf), "Lab open · sluit om %02d:%02d (nog %du %02dm)",
+             ls.closeAt / 60, ls.closeAt % 60, mins / 60, mins % 60);
+  } else if (ls.nextDay >= 0) {
+    snprintf(buf, sizeof(buf), "Lab gesloten · opent %s %02d:%02d", DAY_SHORT[ls.nextDay],
+             ls.nextStart / 60, ls.nextStart % 60);
+  } else {
+    snprintf(buf, sizeof(buf), "Lab gesloten");
+  }
+  String s(buf);
+  if (manualOverride) s += " · handmatig";
+  return s;
+}
+
+// --- shows ---
+enum Show : uint8_t { SHOW_NONE, SHOW_SUNRISE, SHOW_SUNSET };
+Show     show = SHOW_NONE;
+uint32_t showStart = 0;
+static const uint32_t SHOW_MS = 14000;
+
+void startShow(Show s) { show = s; showStart = millis(); }
+
+// Kleur van de "zon": 0 = diep rood, 1 = warm wit
+CRGB sunColor(float k) {
+  k = constrain(k, 0.0f, 1.0f);
+  if (k < 0.5f) return blend(CRGB(120, 5, 0), CRGB(255, 90, 10), (uint8_t)(k * 2 * 255));
+  return blend(CRGB(255, 90, 10), CRGB(255, 200, 120), (uint8_t)((k - 0.5f) * 2 * 255));
+}
+
+bool renderShow() {
+  if (show == SHOW_NONE) return false;
+  float t = (millis() - showStart) / (float)SHOW_MS;
+  if (t >= 1.0f) { show = SHOW_NONE; return false; }
+
+  for (int r = 0; r < GRID_ROWS; r++) {
+    float fromBottom = (GRID_ROWS - 1 - r) / (float)(GRID_ROWS - 1);  // 0 onder, 1 boven
+    for (int c = 0; c < GRID_COLS; c++) {
+      float lvl;
+      CRGB col;
+      if (show == SHOW_SUNRISE) {
+        // licht kruipt van onder naar boven, kleur wordt warmer/witter
+        lvl = constrain(t * 1.6f - fromBottom * 0.6f, 0.0f, 1.0f);
+        col = sunColor(t * 1.2f - fromBottom * 0.3f);
+        if (t > 0.8f) {   // afsluiten met een regenboogveeg
+          float k = (t - 0.8f) / 0.2f;
+          uint8_t amt = sin8(ph8(k * 256) - 64);   // 0 -> 255 -> 0
+          col = blend(col, CRGB(CHSV(r * 25 + c * 8 + ph8(k * 255), 220, 255)), amt);
+        }
+      } else {
+        // zon zakt: bovenste rijen doven eerst, kleur wordt rood
+        lvl = constrain((1.0f - t) * 1.6f - (1.0f - fromBottom) * 0.6f, 0.0f, 1.0f);
+        col = sunColor(1.0f - t * 1.2f + fromBottom * 0.2f);
+      }
+      col.nscale8_video((uint8_t)(lvl * 255));
+      frame[gridIndex(c, r)] = col;
+    }
+  }
+  return true;
+}
+
+void renderNight() {
+  // zacht ademend gloeien in de basiskleur, op nachtniveau
+  uint8_t b = scale8(sin8(ph8(millis() / 40.0f)), 90) + 165;  // 165..255
+  for (int i = 0; i < NUM_SLOTS; i++) {
+    CRGB px = st.color;
+    px.nscale8_video(scale8(nightBri, b));
+    frame[i] = px;
+  }
+}
+
+void renderPreOpen(const LabStatus& ls) {
+  // 15 minuten vóór opening gaan de sleuven één voor één aan (van onder)
+  renderNight();
+  float k = 1.0f - ls.secsToOpen / (15 * 60.0f);
+  int lit = (int)(k * NUM_SLOTS);
+  for (int n = 0; n < lit && n < NUM_SLOTS; n++) {
+    int r = GRID_ROWS - 1 - n / GRID_COLS;
+    int c = n % GRID_COLS;
+    frame[gridIndex(c, r)] = CRGB(255, 120, 30).nscale8_video(140);
+  }
+}
+
+void renderHourglass(const LabStatus& ls) {
+  // Laatste 30 minuten: het aantal brandende sleuven = resterende tijd.
+  // Het "zand" loopt van boven weg; onderaan blijft het langst branden.
+  float k = constrain(ls.secsToClose / (30 * 60.0f), 0.0f, 1.0f);
+  float litF = k * NUM_SLOTS;
+  uint8_t hue = (uint8_t)(k * 96);          // 96 = groen, 0 = rood
+  bool lastMinutes = ls.secsToClose < 5 * 60;
+  uint8_t pulse = lastMinutes ? sin8(ph8(millis() / 4.0f)) / 2 + 128 : 255;
+  for (int n = 0; n < NUM_SLOTS; n++) {
+    int r = GRID_ROWS - 1 - n / GRID_COLS;   // vullen vanaf onder
+    int c = n % GRID_COLS;
+    float lvl = constrain(litF - n, 0.0f, 1.0f);    // laatste sleuf dooft geleidelijk
+    CRGB px = CHSV(hue, 230, 255);
+    px.nscale8_video((uint8_t)(lvl * pulse));
+    if (lvl <= 0) px = CRGB(6, 2, 0);
+    frame[gridIndex(c, r)] = px;
+  }
+}
+
+// Elk heel uur tijdens openingstijd: regenboogveeg van boven naar beneden
+int lastChimeHour = -1;
+uint32_t chimeStart = 0;
+
+void renderChime() {
+  if (!chimeStart) return;
+  float t = (millis() - chimeStart) / 2500.0f;
+  if (t >= 1.0f) { chimeStart = 0; return; }
+  float row = t * (GRID_ROWS + 2) - 1;
+  for (int r = 0; r < GRID_ROWS; r++) {
+    float d = fabsf(r - row);
+    if (d > 1.5f) continue;
+    uint8_t v = (uint8_t)(255 * (1.0f - d / 1.5f));
+    for (int c = 0; c < GRID_COLS; c++) frame[gridIndex(c, r)] += CHSV(r * 28 + c * 10, 200, v);
+  }
+}
+
+LabPhase lastPhase = LAB_UNKNOWN;
+
+// Geeft true als het rooster het beeld bepaalt (dan geen gewone modus)
+bool renderSchedule() {
+  if (!schedEnabled) return false;
+  LabStatus ls = computeStatus();
+  if (ls.phase == LAB_UNKNOWN) return false;
+
+  bool wasOpen = lastPhase == LAB_OPEN || lastPhase == LAB_LASTCALL;
+  bool isOpen  = ls.phase == LAB_OPEN || ls.phase == LAB_LASTCALL;
+  if (lastPhase != LAB_UNKNOWN && wasOpen != isOpen) {
+    startShow(isOpen ? SHOW_SUNRISE : SHOW_SUNSET);
+    manualOverride = false;
+  }
+  lastPhase = ls.phase;
+
+  if (isOpen) {
+    time_t t = time(nullptr);
+    struct tm now;
+    localtime_r(&t, &now);
+    if (now.tm_min == 0 && now.tm_hour != lastChimeHour) {
+      lastChimeHour = now.tm_hour;
+      chimeStart = millis();
+    }
+  }
+
+  if (manualOverride) return false;
+  switch (ls.phase) {
+    case LAB_CLOSED:   renderNight();        return true;
+    case LAB_PREOPEN:  renderPreOpen(ls);    return true;
+    case LAB_LASTCALL: renderHourglass(ls);  return true;
+    default:           return false;          // open: gewone modus
+  }
+}
+
+bool labClosedNow() {
+  if (!schedEnabled) return false;
+  LabPhase p = computeStatus().phase;
+  return p == LAB_CLOSED || p == LAB_PREOPEN;
+}
+
+void renderFrame() {
+  uint32_t now = millis();
+  uint32_t dt = now - lastFrameMs;
+  lastFrameMs = now;
+  phase += dt * (0.02f + st.speed * 0.004f);
+  if (phase > 1.0e6f) phase = 0;
+
+  bool showing = renderShow();
+  bool scheduled = !showing && st.mode != M_TEST && renderSchedule();
+  if (!showing && !scheduled) switch (st.mode) {
+    case M_SOLID:   renderSolid();   break;
+    case M_BREATHE: renderBreathe(); break;
+    case M_RAINBOW: renderRainbow(); break;
+    case M_WAVE:    renderWave();    break;
+    case M_TWINKLE: renderTwinkle(); break;
+    case M_RAIN:    renderRain();    break;
+    case M_FIRE:    renderFire();    break;
+    case M_SNAKE:   renderSnake();   break;
+    case M_PAINT:   renderPaint();   break;
+    case M_TEST:    renderTest();    break;
+  }
+  if (st.mode != M_TEST && !showing) { renderChime(); renderRipples(); }
+  pushFrameToStrip();
+}
+
+// ---------------------------------------------------------------------
+//  Automatisch wisselen van modus
+// ---------------------------------------------------------------------
+uint32_t lastAutoSwitch = 0;
+const uint8_t AUTO_MODES[] = { M_WAVE, M_RAINBOW, M_TWINKLE, M_RAIN, M_FIRE, M_BREATHE, M_SNAKE };
+
+void handleAutoCycle() {
+  if (!st.autoCycle) return;
+  if (millis() - lastAutoSwitch < (uint32_t)st.autoMinutes * 60000UL) return;
+  lastAutoSwitch = millis();
+  int n = sizeof(AUTO_MODES);
+  int cur = 0;
+  for (int i = 0; i < n; i++) if (AUTO_MODES[i] == st.mode) cur = i;
+  st.mode = AUTO_MODES[(cur + 1) % n];
+}
+
+// ---------------------------------------------------------------------
+//  Opslaan / laden
+// ---------------------------------------------------------------------
+void saveState() {
+  prefs.putUChar("mode", st.mode);
+  prefs.putUChar("bri", st.bri);
+  prefs.putUChar("speed", st.speed);
+  prefs.putUInt("color", ((uint32_t)st.color.r << 16) | (st.color.g << 8) | st.color.b);
+  prefs.putBool("auto", st.autoCycle);
+  prefs.putUChar("autoMin", st.autoMinutes);
+  prefs.putBytes("paint", paint, sizeof(paint));
+  prefs.putBytes("sched", sched, sizeof(sched));
+  prefs.putBool("schedEn", schedEnabled);
+  prefs.putUChar("nightBri", nightBri);
+  dirty = false;
+}
+
+void loadState() {
+  st.mode  = prefs.getUChar("mode", st.mode);
+  if (st.mode >= M_COUNT || st.mode == M_TEST) st.mode = M_WAVE;
+  st.bri   = prefs.getUChar("bri", st.bri);
+  st.speed = constrain(prefs.getUChar("speed", st.speed), 1, 100);
+  uint32_t col = prefs.getUInt("color", 0xFF8C28);
+  st.color = CRGB((col >> 16) & 0xFF, (col >> 8) & 0xFF, col & 0xFF);
+  st.autoCycle   = prefs.getBool("auto", false);
+  st.autoMinutes = constrain(prefs.getUChar("autoMin", 5), 1, 60);
+  if (prefs.getBytesLength("paint") == sizeof(paint)) prefs.getBytes("paint", paint, sizeof(paint));
+  defaultSchedule();
+  if (prefs.getBytesLength("sched") == sizeof(sched)) prefs.getBytes("sched", sched, sizeof(sched));
+  schedEnabled = prefs.getBool("schedEn", true);
+  nightBri = prefs.getUChar("nightBri", nightBri);
+}
+
+// ---------------------------------------------------------------------
+//  Webserver
+// ---------------------------------------------------------------------
+WebServer server(80);
+DNSServer dns;
+bool apMode = false;
+
+bool parseHex(const String& s, CRGB& out) {
+  String h = s;
+  if (h.startsWith("#")) h = h.substring(1);
+  if (h.length() != 6) return false;
+  char* end;
+  uint32_t v = strtoul(h.c_str(), &end, 16);
+  if (*end != 0) return false;
+  out = CRGB((v >> 16) & 0xFF, (v >> 8) & 0xFF, v & 0xFF);
+  return true;
+}
+
+String hex(const CRGB& c) {
+  char buf[8];
+  snprintf(buf, sizeof(buf), "#%02x%02x%02x", c.r, c.g, c.b);
+  return String(buf);
+}
+
+void sendState() {
+  String j;
+  j.reserve(1400);
+  j += "{\"mode\":"; j += st.mode;
+  j += ",\"bri\":";  j += st.bri;
+  j += ",\"speed\":"; j += st.speed;
+  j += ",\"color\":\""; j += hex(st.color); j += "\"";
+  j += ",\"auto\":"; j += st.autoCycle ? "true" : "false";
+  j += ",\"autoMin\":"; j += st.autoMinutes;
+  j += ",\"cols\":"; j += GRID_COLS;
+  j += ",\"rows\":"; j += GRID_ROWS;
+  j += ",\"sched\":"; j += schedEnabled ? "true" : "false";
+  j += ",\"override\":"; j += manualOverride ? "true" : "false";
+  j += ",\"nightBri\":"; j += nightBri;
+  j += ",\"status\":\""; j += statusText(computeStatus()); j += "\"";
+  j += ",\"clock\":\"";
+  if (timeValid()) {
+    time_t t = time(nullptr); struct tm now; localtime_r(&t, &now);
+    char b[24]; snprintf(b, sizeof(b), "%s %02d:%02d", DAY_SHORT[now.tm_wday], now.tm_hour, now.tm_min);
+    j += b;
+  }
+  j += "\"";
+  j += ",\"week\":[";   // per dag (0 = zondag): start1,eind1,start2,eind2 in minuten
+  for (int d = 0; d < 7; d++) {
+    if (d) j += ",";
+    j += "["; j += sched[d][0].start; j += ","; j += sched[d][0].end; j += ",";
+    j += sched[d][1].start; j += ","; j += sched[d][1].end; j += "]";
+  }
+  j += "]";
+  j += ",\"modes\":[";
+  for (int i = 0; i < M_COUNT; i++) { if (i) j += ","; j += "\""; j += MODE_NAMES[i]; j += "\""; }
+  j += "]}";
+  server.send(200, "application/json", j);
+}
+
+void sendFrame() {
+  // Compact: één string met 6 hex-tekens per sleuf
+  String s;
+  s.reserve(NUM_SLOTS * 6 + 40);
+  s += "{\"mode\":"; s += st.mode; s += ",\"f\":\"";
+  char buf[7];
+  for (int i = 0; i < NUM_SLOTS; i++) {
+    snprintf(buf, sizeof(buf), "%02x%02x%02x", frame[i].r, frame[i].g, frame[i].b);
+    s += buf;
+  }
+  s += "\"}";
+  server.send(200, "application/json", s);
+}
+
+bool cellArg(int& idx) {
+  if (!server.hasArg("i")) return false;
+  idx = server.arg("i").toInt();
+  return idx >= 0 && idx < NUM_SLOTS;
+}
+
+void setupRoutes() {
+  server.on("/", HTTP_GET, []() {
+    server.sendHeader("Cache-Control", "no-cache");
+    server.send_P(200, "text/html", INDEX_HTML);
+  });
+
+  server.on("/api/state", HTTP_GET, sendState);
+  server.on("/api/frame", HTTP_GET, sendFrame);
+
+  server.on("/api/set", HTTP_POST, []() {
+    if (server.hasArg("mode")) {
+      int m = server.arg("mode").toInt();
+      if (m >= 0 && m < M_COUNT) {
+        st.mode = m; lastAutoSwitch = millis();
+        if (labClosedNow()) manualOverride = true;   // bediening tot volgende roosterwissel
+      }
+    }
+    if (server.hasArg("bri"))   st.bri   = constrain(server.arg("bri").toInt(), 0, 255);
+    if (server.hasArg("speed")) st.speed = constrain(server.arg("speed").toInt(), 1, 100);
+    if (server.hasArg("color")) parseHex(server.arg("color"), st.color);
+    if (server.hasArg("auto"))  { st.autoCycle = server.arg("auto") == "1"; lastAutoSwitch = millis(); }
+    if (server.hasArg("autoMin")) st.autoMinutes = constrain(server.arg("autoMin").toInt(), 1, 60);
+    markDirty();
+    sendState();
+  });
+
+  // Tik op een sleuf: in "Tekenen" kleuren, anders een rimpel
+  server.on("/api/tap", HTTP_POST, []() {
+    int i;
+    if (!cellArg(i)) { server.send(400, "text/plain", "bad cell"); return; }
+    int c = i % GRID_COLS, r = i / GRID_COLS;
+    if (st.mode == M_PAINT) {
+      CRGB col = st.color;
+      if (server.hasArg("color")) parseHex(server.arg("color"), col);
+      paint[i] = col;
+      markDirty();
+    } else {
+      addRipple(c, r);
+    }
+    if (labClosedNow()) manualOverride = true;
+    server.send(204);
+  });
+
+  server.on("/api/fill", HTTP_POST, []() {
+    CRGB col = st.color;
+    if (server.hasArg("color")) parseHex(server.arg("color"), col);
+    fill_solid(paint, NUM_SLOTS, col);
+    st.mode = M_PAINT;
+    markDirty();
+    server.send(204);
+  });
+
+  server.on("/api/clear", HTTP_POST, []() {
+    fill_solid(paint, NUM_SLOTS, CRGB::Black);
+    st.mode = M_PAINT;
+    markDirty();
+    server.send(204);
+  });
+
+  // Openingstijden opslaan. w = 28 getallen (7 dagen x start1,eind1,start2,eind2)
+  server.on("/api/schedule", HTTP_POST, []() {
+    if (server.hasArg("en"))    schedEnabled = server.arg("en") == "1";
+    if (server.hasArg("night")) nightBri = constrain(server.arg("night").toInt(), 0, 255);
+    if (server.hasArg("resume")) manualOverride = false;
+    if (server.hasArg("w")) {
+      String w = server.arg("w");
+      uint16_t v[28]; int n = 0, from = 0;
+      while (n < 28 && from <= (int)w.length()) {
+        int comma = w.indexOf(',', from);
+        if (comma < 0) comma = w.length();
+        v[n++] = constrain(w.substring(from, comma).toInt(), 0, 1440);
+        from = comma + 1;
+      }
+      if (n == 28) {
+        for (int d = 0; d < 7; d++)
+          for (int k = 0; k < 2; k++) sched[d][k] = { v[d * 4 + k * 2], v[d * 4 + k * 2 + 1] };
+      }
+      manualOverride = false;
+    }
+    markDirty();
+    sendState();
+  });
+
+  // Show alvast bekijken
+  server.on("/api/show", HTTP_POST, []() {
+    startShow(server.arg("type") == "close" ? SHOW_SUNSET : SHOW_SUNRISE);
+    server.send(204);
+  });
+
+  // Tijd van de telefoon overnemen (handig in hotspot-modus zonder internet)
+  server.on("/api/time", HTTP_POST, []() {
+    if (server.hasArg("t") && (apMode || !timeValid())) {
+      struct timeval tv = { (time_t)strtoul(server.arg("t").c_str(), nullptr, 10), 0 };
+      settimeofday(&tv, nullptr);
+    }
+    sendState();
+  });
+
+  // Captive portal: elke onbekende URL -> startpagina
+  server.onNotFound([]() {
+    if (apMode) {
+      server.sendHeader("Location", String("http://") + WiFi.softAPIP().toString() + "/", true);
+      server.send(302, "text/plain", "");
+    } else {
+      server.send(404, "text/plain", "Niet gevonden");
+    }
+  });
+}
+
+// ---------------------------------------------------------------------
+//  Wifi
+// ---------------------------------------------------------------------
+void startWifi() {
+  WiFi.setHostname(HOSTNAME);
+  bool connected = false;
+
+  if (strlen(WIFI_SSID) > 0) {
+    WiFi.mode(WIFI_STA);
+    WiFi.begin(WIFI_SSID, WIFI_PASS);
+    Serial.printf("Verbinden met %s", WIFI_SSID);
+    uint32_t t0 = millis();
+    while (WiFi.status() != WL_CONNECTED && millis() - t0 < 15000) {
+      // laat ondertussen een blauw looplichtje zien
+      fill_solid(frame, NUM_SLOTS, CRGB::Black);
+      frame[(millis() / 150) % NUM_SLOTS] = CRGB::Blue;
+      pushFrameToStrip();
+      delay(50);
+      Serial.print(".");
+    }
+    connected = WiFi.status() == WL_CONNECTED;
+    Serial.println();
+  }
+
+  if (connected) {
+    Serial.printf("Verbonden! Open http://%s of http://%s.local\n",
+                  WiFi.localIP().toString().c_str(), HOSTNAME);
+  } else {
+    apMode = true;
+    WiFi.mode(WIFI_AP);
+    WiFi.softAP(AP_SSID, AP_PASS);
+    dns.start(53, "*", WiFi.softAPIP());
+    Serial.printf("Hotspot \"%s\" (wachtwoord %s). Open http://%s\n",
+                  AP_SSID, AP_PASS, WiFi.softAPIP().toString().c_str());
+  }
+  WiFi.setSleep(false);   // snellere reactie op de webpagina
+
+  // Tijd via internet (alleen op het IoT-netwerk). Tijdzone Nederland incl. zomertijd.
+  configTzTime(TIMEZONE, "pool.ntp.org", "time.google.com");
+  if (MDNS.begin(HOSTNAME)) MDNS.addService("http", "tcp", 80);
+
+  // Draadloos uploaden vanuit PlatformIO (env huzzah32_ota)
+  ArduinoOTA.setHostname(HOSTNAME);
+  ArduinoOTA.setPassword(OTA_PASS);
+  ArduinoOTA.setMdnsEnabled(false);   // mDNS draait hierboven al
+  ArduinoOTA.onStart([]() { FastLED.clear(true); });
+  ArduinoOTA.begin();
+}
+
+// ---------------------------------------------------------------------
+//  Setup & loop
+// ---------------------------------------------------------------------
+void setup() {
+  Serial.begin(115200);
+  delay(200);
+  Serial.println("\nLedLab start");
+
+  FastLED.addLeds<LED_TYPE, LED_PIN, COLOR_ORDER>(leds, NUM_LEDS).setCorrection(TypicalLEDStrip);
+  FastLED.setMaxPowerInVoltsAndMilliamps(LED_VOLTS, MAX_MILLIAMPS);
+  FastLED.clear(true);
+
+  prefs.begin("ledlab", false);
+  loadState();
+
+  for (int c = 0; c < GRID_COLS; c++) { drop[c] = -random8(0, 8); dropSpeed[c] = 1.0f; }
+
+  startWifi();
+  setupRoutes();
+  server.begin();
+  lastFrameMs = millis();
+  lastAutoSwitch = millis();
+}
+
+void loop() {
+  if (apMode) dns.processNextRequest();
+  ArduinoOTA.handle();
+  server.handleClient();
+
+  static uint32_t lastRender = 0;
+  if (millis() - lastRender >= 16) {       // ~60 fps
+    lastRender = millis();
+    handleAutoCycle();
+    renderFrame();
+  }
+
+  // Bewaar instellingen een paar seconden na de laatste wijziging
+  if (dirty && millis() - dirtySince > 3000) saveState();
+}

@@ -1,0 +1,69 @@
+# LedLab – interactieve firmware voor de ledopstelling
+
+Firmware voor het ledpaneel in het lab: een Adafruit HUZZAH32 Feather (ESP32) met een WS2812B-strip (5V) achter 36 sleuven (4 kolommen × 9 rijen). Je bedient alles via een webpagina op je telefoon.
+
+## Openen in PlatformIO
+
+1. Open de map `LedLab` in VS Code met de PlatformIO-extensie (*PIO Home → Open Project*).
+2. Kopieer `include/secrets.example.h` naar `include/secrets.h` en vul de naam en het wachtwoord van het IoT-netwerk in. `secrets.h` staat in `.gitignore`, dus het wachtwoord komt niet in git.
+3. Sluit de Feather aan via USB en kies **Upload** (env `huzzah32`). FastLED wordt automatisch gedownload.
+4. Open de **Serial Monitor** (115200 baud). Daar staat het IP-adres.
+
+Daarna is de pagina te openen via `http://ledlab.local` of via het IP-adres.
+
+Lukt het niet om met het IoT-netwerk te verbinden, of is er geen `secrets.h`? Dan start de ESP32 een eigen hotspot **LED-Lab** (wachtwoord `ledlab123`) en opent de pagina vanzelf.
+
+### Draadloos uploaden
+
+Zit de ESP32 eenmaal op het IoT-netwerk, dan kun je nieuwe versies zonder kabel uploaden:
+
+```
+pio run -e huzzah32_ota -t upload
+```
+
+Het OTA-wachtwoord staat in `include/config.h` (`OTA_PASS`) en in `platformio.ini` (`--auth=`). Pas ze allebei aan als je een ander wachtwoord wilt.
+
+## Wat kan de webpagina?
+
+- **Live voorbeeld van het paneel.** Tik op een vakje en er gaat een rimpeling van licht over het echte paneel.
+- **Modi**: Vast, Ademen, Regenboog, Golf, Sterren, Regen, Vuur, Slang, Tekenen en Test.
+- **Tekenen**: veeg over de vakjes om ze in de gekozen kleur te zetten, met een gum, *Alles vullen* en *Wissen*.
+- **Kleur, helderheid en snelheid**.
+- **Automatisch wisselen** tussen animaties, elke 1 tot 30 minuten.
+- Alles wordt bewaard en blijft staan na een herstart.
+
+## Openingstijden van het lab
+
+Het paneel volgt het rooster van het lab (standaard ingesteld):
+
+| Dag | Open |
+|---|---|
+| Maandag | 10:00–17:00 en 18:00–21:00 |
+| Dinsdag, woensdag, vrijdag | 08:30–17:00 |
+| Donderdag | 09:30–17:00 |
+| Weekend | gesloten |
+
+Wat je ziet:
+
+- **Gesloten**: nachtstand, zacht gloeiend. Zet de schuif *Nachtstand* op 0 om het paneel 's nachts helemaal uit te zetten.
+- **Een kwartier voor opening** gaan de vakjes één voor één aan, van onder naar boven.
+- **Bij opening** komt er een zonsopgang van onder naar boven, die eindigt in een regenboog. Daarna speelt de gekozen modus.
+- **Elk heel uur** veegt er een regenboog van boven naar beneden.
+- **Het laatste halfuur** loopt een zandloper leeg: het aantal brandende vakjes is de tijd die nog over is, en de kleur gaat van groen via oranje naar rood. De laatste 5 minuten knippert hij zacht.
+- **Bij sluiting** komt er een zonsondergang en daarna de nachtstand.
+
+De tijden pas je aan op de webpagina. Met *Opening bekijken* en *Sluiting bekijken* zie je de shows meteen. Als iemand tijdens sluitingstijd iets aanpast, blijft dat staan tot de volgende wissel van het rooster. De knop *Terug naar rooster* zet het meteen terug.
+
+De tijd komt via internet (NTP) als de ESP32 op het IoT-netwerk zit. In hotspot-modus neemt hij de tijd over van de telefoon die de pagina opent.
+
+## Hardware-instellingen (`include/config.h`)
+
+| Instelling | Standaard | Uitleg |
+|---|---|---|
+| `LED_PIN` | 5 | Pin **SCK** op de HUZZAH32 |
+| `LEDS_PER_SLOT` | 1 | Aantal leds achter één sleuf |
+| `LED_OFFSET` | 0 | Leds vóór de eerste sleuf |
+| `COLUMN_MAJOR` / `SERPENTINE` | 1 / 1 | Hoe de strip langs de sleuven loopt |
+| `MAX_MILLIAMPS` | 4000 | Stroomgrens; FastLED dimt automatisch |
+
+**Klopt de volgorde niet?** Kies de modus **Test**. Dan lichten de vakjes één voor één op, rij voor rij vanaf linksboven (dat vakje is groen). Gaat het op het paneel anders, pas dan `COLUMN_MAJOR`, `SERPENTINE`, `LEDS_PER_SLOT` of `LED_OFFSET` aan.

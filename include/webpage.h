@@ -1,0 +1,257 @@
+// Webpagina die de ESP32 serveert. Gewone HTML/CSS/JS in één string.
+#pragma once
+#include <pgmspace.h>
+
+const char INDEX_HTML[] PROGMEM = R"HTML(<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>LED Lab</title>
+<style>
+  :root{--bg:#14110f;--card:#211c18;--line:#3a322b;--txt:#f3ebe3;--mut:#a8998b;--acc:#ff9a3c}
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  body{margin:0;background:var(--bg);color:var(--txt);font:15px/1.4 system-ui,-apple-system,sans-serif;
+       display:flex;justify-content:center}
+  main{width:100%;max-width:520px;padding:16px;display:flex;flex-direction:column;gap:14px}
+  h1{font-size:20px;margin:4px 0 0;display:flex;justify-content:space-between;align-items:center}
+  h1 small{font-size:12px;color:var(--mut);font-weight:400}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px}
+  .lbl{font-size:12px;color:var(--mut);text-transform:uppercase;letter-spacing:.06em;margin-bottom:8px}
+  #grid{display:grid;gap:8px;touch-action:none;user-select:none;margin:0 auto}
+  .cell{aspect-ratio:1/2.4;border-radius:999px;background:#000;border:1px solid #4a4038;
+        transition:background-color .12s linear;box-shadow:0 0 14px var(--glow,transparent)}
+  .modes{display:grid;grid-template-columns:repeat(auto-fill,minmax(92px,1fr));gap:8px}
+  button{font:inherit;color:var(--txt);background:#2c2520;border:1px solid var(--line);border-radius:10px;
+         padding:10px 8px;cursor:pointer}
+  button.on{background:var(--acc);border-color:var(--acc);color:#1a0f05;font-weight:600}
+  .row{display:flex;align-items:center;gap:10px;margin:8px 0}
+  .row span{width:90px;color:var(--mut)}
+  input[type=range]{flex:1;accent-color:var(--acc)}
+  .sw{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+  .sw i{width:34px;height:34px;border-radius:50%;border:2px solid var(--line);cursor:pointer}
+  input[type=color]{width:44px;height:38px;border:none;background:none;padding:0}
+  .hint{color:var(--mut);font-size:13px;margin:8px 0 0;text-align:center}
+  .tools{display:flex;gap:8px;margin-top:10px}
+  .tools button{flex:1}
+  #status{display:flex;justify-content:space-between;align-items:center;gap:10px}
+  #statusTxt{font-weight:600}
+  #clock{color:var(--mut);font-variant-numeric:tabular-nums}
+  .week{display:grid;grid-template-columns:34px 1fr 1fr;gap:6px 8px;align-items:center;font-size:14px}
+  .week b{color:var(--mut);font-weight:500}
+  .rng{display:flex;gap:4px;align-items:center}
+  .rng input{flex:1;min-width:0;background:#2c2520;color:var(--txt);border:1px solid var(--line);border-radius:8px;padding:6px 4px;font:inherit;font-size:13px}
+  .two{display:flex;gap:8px;margin-top:10px}.two button{flex:1}
+  #dot{width:9px;height:9px;border-radius:50%;background:#555;display:inline-block;margin-left:6px}
+</style>
+</head>
+<body>
+<main>
+  <h1>LED Lab <small>verbinding<span id="dot"></span></small></h1>
+
+  <div class="card" id="status">
+    <div><div id="statusTxt">…</div><div id="clock"></div></div>
+    <button id="resume" hidden>Terug naar rooster</button>
+  </div>
+
+  <div class="card">
+    <div id="grid"></div>
+    <p class="hint" id="hint">Tik op een vakje voor een rimpeling</p>
+    <div class="tools" id="paintTools" hidden>
+      <button id="erase">Gum</button>
+      <button id="fill">Alles vullen</button>
+      <button id="clear">Wissen</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="lbl">Modus</div>
+    <div class="modes" id="modes"></div>
+  </div>
+
+  <div class="card">
+    <div class="lbl">Kleur</div>
+    <div class="sw" id="sw">
+      <input type="color" id="color" value="#ff8c28">
+    </div>
+    <div class="row"><span>Helderheid</span><input type="range" id="bri" min="0" max="255"></div>
+    <div class="row"><span>Snelheid</span><input type="range" id="speed" min="1" max="100"></div>
+  </div>
+
+  <div class="card">
+    <div class="lbl">Automatisch wisselen</div>
+    <div class="row">
+      <button id="auto">Uit</button>
+      <span style="width:auto">elke</span>
+      <input type="range" id="autoMin" min="1" max="30">
+      <span id="autoMinTxt" style="width:60px">5 min</span>
+    </div>
+  </div>
+  <div class="card">
+    <div class="lbl">Openingstijden lab</div>
+    <div class="row"><button id="schedEn">Aan</button>
+      <span style="width:auto">Nachtstand</span><input type="range" id="night" min="0" max="120"></div>
+    <div class="week" id="week"></div>
+    <div class="two"><button id="saveWeek">Opslaan</button></div>
+    <div class="two"><button id="showOpen">Opening bekijken</button><button id="showClose">Sluiting bekijken</button></div>
+    <p class="hint">Een kwartier voor opening gaan de vakjes één voor één aan, het laatste halfuur loopt een zandloper leeg en elk heel uur komt er een regenboog voorbij.</p>
+  </div>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const PAINT = 8;
+const SWATCHES = ['#ff8c28','#ffffff','#ff2a2a','#ffd400','#2aff6a','#00c8ff','#3a4bff','#c43aff','#ff3aa8'];
+let S = {mode:0, cols:4, rows:9, modes:[]}, erasing = false, cells = [];
+
+async function post(path, params){
+  const body = new URLSearchParams(params);
+  try{ const r = await fetch(path, {method:'POST', body}); ok(true);
+       if(r.headers.get('content-type')?.includes('json')) apply(await r.json()); }
+  catch(e){ ok(false); }
+}
+function ok(b){ $('dot').style.background = b ? '#3ddc84' : '#e5484d'; }
+
+// throttle: hooguit elke 80 ms een verzoek, laatste waarde wint
+function throttle(fn, ms=80){ let t=0, last=null, timer=null;
+  return v => { last=v; const now=Date.now();
+    if(now-t>=ms){ t=now; fn(last); }
+    else if(!timer){ timer=setTimeout(()=>{timer=null; t=Date.now(); fn(last);}, ms-(now-t)); } };
+}
+
+function buildGrid(){
+  const g = $('grid');
+  g.style.gridTemplateColumns = `repeat(${S.cols}, 1fr)`;
+  g.style.width = Math.min(100, S.cols * 18) + '%';
+  g.innerHTML = ''; cells = [];
+  for(let i=0;i<S.cols*S.rows;i++){ const d=document.createElement('div'); d.className='cell'; d.dataset.i=i; g.appendChild(d); cells.push(d); }
+}
+
+function buildModes(){
+  $('modes').innerHTML = '';
+  S.modes.forEach((name,i)=>{ const b=document.createElement('button'); b.textContent=name;
+    b.onclick=()=>post('/api/set',{mode:i}); $('modes').appendChild(b); });
+}
+
+function apply(s){
+  const first = !S.modes.length;
+  S = Object.assign(S, s);
+  if(first){ buildGrid(); buildModes(); }
+  [...$('modes').children].forEach((b,i)=>b.classList.toggle('on', i===S.mode));
+  if(document.activeElement!==$('bri')) $('bri').value=S.bri;
+  if(document.activeElement!==$('speed')) $('speed').value=S.speed;
+  if(document.activeElement!==$('autoMin')) $('autoMin').value=S.autoMin;
+  $('autoMinTxt').textContent = S.autoMin + ' min';
+  $('color').value = S.color;
+  $('auto').textContent = S.auto ? 'Aan' : 'Uit';
+  $('auto').classList.toggle('on', S.auto);
+  $('statusTxt').textContent = S.status || '';
+  $('clock').textContent = S.clock || '';
+  $('resume').hidden = !S.override;
+  $('schedEn').textContent = S.sched ? 'Aan' : 'Uit';
+  $('schedEn').classList.toggle('on', S.sched);
+  if(document.activeElement!==$('night')) $('night').value = S.nightBri;
+  fillWeek();
+  const paint = S.mode===PAINT;
+  $('paintTools').hidden = !paint;
+  $('hint').textContent = paint ? 'Teken door over de vakjes te vegen' :
+    (S.modes[S.mode]==='Test' ? 'Vakjes lichten één voor één op, rij voor rij vanaf linksboven' : 'Tik op een vakje voor een rimpeling');
+}
+
+// --- tekenen / tikken op het raster ---
+let lastCell = -1;
+function tapAt(x,y){
+  const el = document.elementFromPoint(x,y);
+  if(!el || !el.classList.contains('cell')) return;
+  const i = +el.dataset.i;
+  if(i===lastCell) return; lastCell = i;
+  if(S.mode===PAINT){
+    const c = erasing ? '#000000' : $('color').value;
+    el.style.backgroundColor = c;
+    post('/api/tap',{i, color:c.slice(1)});
+  } else post('/api/tap',{i});
+}
+const grid = $('grid');
+grid.addEventListener('pointerdown', e=>{ lastCell=-1; grid.setPointerCapture(e.pointerId); tapAt(e.clientX,e.clientY); });
+grid.addEventListener('pointermove', e=>{ if(e.buttons||e.pointerType==='touch') tapAt(e.clientX,e.clientY); });
+grid.addEventListener('pointerup', ()=>lastCell=-1);
+
+// --- bediening ---
+const sendBri = throttle(v=>post('/api/set',{bri:v}));
+const sendSpeed = throttle(v=>post('/api/set',{speed:v}));
+const sendColor = throttle(v=>post('/api/set',{color:v.slice(1)}), 120);
+$('bri').oninput = e=>sendBri(e.target.value);
+$('speed').oninput = e=>sendSpeed(e.target.value);
+$('color').oninput = e=>{ erasing=false; $('erase').classList.remove('on'); sendColor(e.target.value); };
+$('autoMin').oninput = e=>{ $('autoMinTxt').textContent=e.target.value+' min'; };
+$('autoMin').onchange = e=>post('/api/set',{autoMin:e.target.value});
+$('auto').onclick = ()=>post('/api/set',{auto: S.auto?0:1});
+$('erase').onclick = ()=>{ erasing=!erasing; $('erase').classList.toggle('on',erasing); };
+$('fill').onclick = ()=>post('/api/fill',{color:$('color').value.slice(1)});
+$('clear').onclick = ()=>post('/api/clear',{});
+
+SWATCHES.forEach(c=>{ const s=document.createElement('i'); s.style.background=c;
+  s.onclick=()=>{ $('color').value=c; erasing=false; $('erase').classList.remove('on'); sendColor(c); };
+  $('sw').insertBefore(s, $('color')); });
+
+// --- openingstijden ---
+const DAYS = [[1,'ma'],[2,'di'],[3,'wo'],[4,'do'],[5,'vr'],[6,'za'],[0,'zo']];  // [tm_wday, naam]
+const toHM = m => String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0');
+const toMin = v => { if(!v) return 0; const [h,m]=v.split(':').map(Number); return h*60+m; };
+let weekBuilt = false, weekDirty = false;
+function buildWeek(){
+  const w=$('week'); w.innerHTML='<span></span><b>Blok 1</b><b>Blok 2</b>';
+  DAYS.forEach(([d,n])=>{
+    w.insertAdjacentHTML('beforeend', `<b>${n}</b>`+[0,1].map(k=>
+      `<div class="rng"><input type="time" id="t${d}_${k}_s"><input type="time" id="t${d}_${k}_e"></div>`).join(''));
+  });
+  w.addEventListener('input', ()=>weekDirty=true);
+  weekBuilt = true;
+}
+function fillWeek(){
+  if(!S.week) return;
+  if(!weekBuilt) buildWeek();
+  if(weekDirty) return;   // niet overschrijven terwijl iemand aan het typen is
+  DAYS.forEach(([d])=>[0,1].forEach(k=>{
+    const st=S.week[d][k*2], en=S.week[d][k*2+1], on = st<en;
+    $(`t${d}_${k}_s`).value = on ? toHM(st) : '';
+    $(`t${d}_${k}_e`).value = on ? toHM(en) : '';
+  }));
+}
+$('saveWeek').onclick = ()=>{
+  const v=[];
+  for(let d=0; d<7; d++) for(let k=0;k<2;k++){ const a=toMin($(`t${d}_${k}_s`).value), b=toMin($(`t${d}_${k}_e`).value); v.push(a<b?a:0, a<b?b:0); }
+  weekDirty=false; post('/api/schedule',{w:v.join(',')});
+  $('saveWeek').textContent='Opgeslagen ✓'; setTimeout(()=>$('saveWeek').textContent='Opslaan',1500);
+};
+$('schedEn').onclick = ()=>post('/api/schedule',{en:S.sched?0:1});
+$('night').onchange = e=>post('/api/schedule',{night:e.target.value});
+$('resume').onclick = ()=>post('/api/schedule',{resume:1});
+$('showOpen').onclick = ()=>post('/api/show',{type:'open'});
+$('showClose').onclick = ()=>post('/api/show',{type:'close'});
+
+// --- live voorbeeld van het paneel ---
+async function pollFrame(){
+  if(!document.hidden && cells.length){
+    try{
+      const r = await fetch('/api/frame'); const j = await r.json(); ok(true);
+      if(j.mode!==S.mode){ S.mode=j.mode; refreshState(); }
+      for(let i=0;i<cells.length;i++){
+        const h = '#'+j.f.substr(i*6,6);
+        cells[i].style.backgroundColor = h;
+        cells[i].style.setProperty('--glow', h==='#000000' ? 'transparent' : h+'99');
+      }
+    }catch(e){ ok(false); }
+  }
+  setTimeout(pollFrame, 150);
+}
+async function refreshState(){
+  try{ const r=await fetch('/api/state'); apply(await r.json()); ok(true); }catch(e){ ok(false); }
+}
+// geef de tijd van dit apparaat door (nodig als de ESP32 geen internet heeft)
+post('/api/time',{t: Math.floor(Date.now()/1000)}).then(pollFrame);
+setInterval(refreshState, 4000);   // andere telefoons kunnen ook dingen wijzigen
+</script>
+</body>
+</html>
+)HTML";
