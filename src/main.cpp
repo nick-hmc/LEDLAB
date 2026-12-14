@@ -15,6 +15,7 @@
 #include <ESPmDNS.h>
 #include <Preferences.h>
 #include <ArduinoOTA.h>
+#include <esp_sntp.h>
 #include <esp_netif.h>
 #include <esp_netif_net_stack.h>
 #include <lwip/etharp.h>
@@ -38,11 +39,11 @@ CRGB paint[NUM_SLOTS];   // tekening voor modus "Tekenen"
 // ---------------------------------------------------------------------
 enum Mode : uint8_t {
   M_SOLID = 0, M_BREATHE, M_RAINBOW, M_WAVE, M_TWINKLE,
-  M_RAIN, M_FIRE, M_SNAKE, M_PAINT, M_TEST, M_COUNT
+  M_RAIN, M_FIRE, M_SNAKE, M_PAINT, M_TEST, M_XMAS, M_COUNT
 };
 static const char* MODE_NAMES[M_COUNT] = {
   "Vast", "Ademen", "Regenboog", "Golf", "Sterren",
-  "Regen", "Vuur", "Slang", "Tekenen", "Test"
+  "Regen", "Vuur", "Slang", "Tekenen", "Test", "Kerst"
 };
 
 // ---------------------------------------------------------------------
@@ -519,6 +520,93 @@ bool labClosedNow() {
   return p == LAB_CLOSED || p == LAB_PREOPEN;
 }
 
+// ---------------------------------------------------------------------
+//  Kerst (alleen van XMAS_FROM tot en met XMAS_TO)
+// ---------------------------------------------------------------------
+bool xmasActive() {
+  static uint32_t checked = 0;
+  static bool active = false;
+  if (checked && millis() - checked < 1000) return active;
+  checked = millis() | 1;
+  if (!timeValid()) return active = false;
+  time_t t = time(nullptr);
+  struct tm now;
+  localtime_r(&t, &now);
+  long day = (now.tm_year + 1900) * 10000L + (now.tm_mon + 1) * 100 + now.tm_mday;
+  return active = day >= XMAS_FROM && day <= XMAS_TO;
+}
+
+// Start Kerst één keer vanzelf, en zet na afloop de vorige modus terug
+void handleXmas() {
+  if (!timeValid()) return;
+  if (xmasActive()) {
+    static bool checked = false;
+    if (checked) return;
+    checked = true;
+    if (prefs.getUInt("xmasSeen", 0) == XMAS_FROM) return;
+    prefs.putUInt("xmasSeen", XMAS_FROM);
+    if (st.mode != M_XMAS) prefs.putUChar("xmasPrev", st.mode);
+    st.mode = M_XMAS;
+    markDirty();
+  } else if (st.mode == M_XMAS) {
+    st.mode = prefs.getUChar("xmasPrev", M_WAVE);
+    if (st.mode >= M_XMAS || st.mode == M_TEST) st.mode = M_WAVE;
+    markDirty();
+  }
+}
+
+// Kerstlampjes: rood, groen en goud, met af en toe een witte fonkeling
+void xmasLights(CRGB* out) {
+  static const CRGB COL[3] = { CRGB(255, 0, 0), CRGB(0, 255, 0), CRGB(255, 190, 0) };
+  for (int r = 0; r < GRID_ROWS; r++) {
+    for (int c = 0; c < GRID_COLS; c++) {
+      int i = gridIndex(c, r);
+      CRGB px = COL[(r + c * 2) % 3];
+      px.nscale8_video(50 + scale8(sin8(ph8(phase * 0.5f) + i * 83), 205));
+      if (sin8(ph8(phase * 0.3f) + i * 151) > 250) px = CRGB::White;
+      out[i] = px;
+    }
+  }
+}
+
+// Sneeuw: witte vlokken vallen over nachtblauw, onderaan ligt sneeuw
+void xmasSnow(CRGB* out) {
+  const float span = GRID_ROWS + 3;
+  for (int r = 0; r < GRID_ROWS; r++) {
+    for (int c = 0; c < GRID_COLS; c++) {
+      float v = r == GRID_ROWS - 1 ? 0.45f : 0.0f;
+      for (int k = 0; k < 2; k++) {
+        float y = fmodf(phase * (0.010f + 0.002f * ((c * 3 + k) % 4)) + c * 4.7f + k * span / 2, span) - 1;
+        v = max(v, 1.0f - fabsf(r - y));
+      }
+      out[gridIndex(c, r)] = blend(CRGB(0, 0, 40), CRGB::White, (uint8_t)(v * 255));
+    }
+  }
+}
+
+// Zuurstok: schuine rood-witte banen die omhoog draaien
+void xmasCandy(CRGB* out) {
+  uint8_t base = ph8(phase * 0.5f);
+  for (int r = 0; r < GRID_ROWS; r++)
+    for (int c = 0; c < GRID_COLS; c++) {
+      uint8_t w = sin8(base + r * 43 + c * 43);
+      uint8_t k = w < 96 ? 0 : w > 160 ? 255 : (w - 96) * 4 - (w == 160);
+      out[gridIndex(c, r)] = blend(CRGB(255, 0, 0), CRGB(200, 200, 200), k);
+    }
+}
+
+void renderXmas() {
+  static void (*const SCENES[])(CRGB*) = { xmasLights, xmasSnow, xmasCandy };
+  const uint32_t SCENE_MS = 20000, FADE_MS = 1500;
+  uint32_t n = millis() / SCENE_MS, t = millis() % SCENE_MS;
+  SCENES[n % 3](frame);
+  if (t < FADE_MS) {                       // rustig overvloeien
+    CRGB prev[NUM_SLOTS];
+    SCENES[(n + 2) % 3](prev);
+    for (int i = 0; i < NUM_SLOTS; i++) frame[i] = blend(prev[i], frame[i], (uint8_t)(t * 255 / FADE_MS));
+  }
+}
+
 void renderFrame() {
   uint32_t now = millis();
   uint32_t dt = now - lastFrameMs;
@@ -539,6 +627,7 @@ void renderFrame() {
     case M_SNAKE:   renderSnake();   break;
     case M_PAINT:   renderPaint();   break;
     case M_TEST:    renderTest();    break;
+    case M_XMAS:    if (xmasActive()) renderXmas(); else renderWave(); break;
   }
   if (st.mode != M_TEST && !showing) { renderChime(); renderRipples(); }
   pushFrameToStrip();
@@ -548,7 +637,7 @@ void renderFrame() {
 //  Automatisch wisselen van modus
 // ---------------------------------------------------------------------
 uint32_t lastAutoSwitch = 0;
-const uint8_t AUTO_MODES[] = { M_WAVE, M_RAINBOW, M_TWINKLE, M_RAIN, M_FIRE, M_BREATHE, M_SNAKE };
+const uint8_t AUTO_MODES[] = { M_WAVE, M_RAINBOW, M_TWINKLE, M_RAIN, M_FIRE, M_BREATHE, M_SNAKE, M_XMAS };
 
 void handleAutoCycle() {
   if (!st.autoCycle) return;
@@ -558,6 +647,7 @@ void handleAutoCycle() {
   int cur = 0;
   for (int i = 0; i < n; i++) if (AUTO_MODES[i] == st.mode) cur = i;
   st.mode = AUTO_MODES[(cur + 1) % n];
+  if (st.mode == M_XMAS && !xmasActive()) st.mode = AUTO_MODES[0];
 }
 
 // ---------------------------------------------------------------------
@@ -626,6 +716,7 @@ void sendState() {
   j += ",\"color\":\""; j += hex(st.color); j += "\"";
   j += ",\"auto\":"; j += st.autoCycle ? "true" : "false";
   j += ",\"autoMin\":"; j += st.autoMinutes;
+  j += ",\"xmas\":"; j += xmasActive() ? "true" : "false";
   j += ",\"cols\":"; j += GRID_COLS;
   j += ",\"rows\":"; j += GRID_ROWS;
   j += ",\"sched\":"; j += schedEnabled ? "true" : "false";
@@ -684,7 +775,8 @@ void setupRoutes() {
   server.on("/api/set", HTTP_POST, []() {
     if (server.hasArg("mode")) {
       int m = server.arg("mode").toInt();
-      if (m >= 0 && m < M_COUNT) {
+      if (m >= 0 && m < M_COUNT && (m != M_XMAS || xmasActive())) {
+        if (m == M_XMAS && st.mode != M_XMAS) prefs.putUChar("xmasPrev", st.mode);
         st.mode = m; lastAutoSwitch = millis();
         if (labClosedNow()) manualOverride = true;   // bediening tot volgende roosterwissel
       }
@@ -897,6 +989,55 @@ void startWifi() {
   ArduinoOTA.begin();
 }
 
+// --- Tijd via een website --------------------------------------------
+// Sommige netwerken blokkeren NTP. Elke website stuurt ook de tijd mee (de
+// Date-regel). Dit draait in een eigen taak, zodat de animaties doorlopen.
+volatile bool ntpOk = false;
+
+time_t httpTime() {
+  WiFiClient http;
+  if (!http.connect(TIME_HTTP_HOST, 80, 4000)) return 0;
+  http.setTimeout(4);
+  http.print("HEAD /generate_204 HTTP/1.1\r\nHost: " TIME_HTTP_HOST "\r\nConnection: close\r\n\r\n");
+  time_t result = 0;
+  for (int i = 0; i < 40; i++) {
+    String line = http.readStringUntil('\n');
+    line.trim();
+    if (line.length() == 0) break;
+    if (!line.substring(0, 5).equalsIgnoreCase("Date:")) continue;
+    int d, y, h, m, s; char mon[4];           // Date: Mon, 14 Dec 2026 16:15:56 GMT
+    if (sscanf(line.c_str() + 5, " %*3s, %d %3s %d %d:%d:%d", &d, mon, &y, &h, &m, &s) != 6) break;
+    const char* names = "JanFebMarAprMayJunJulAugSepOctNovDec";
+    const char* p = strstr(names, mon);
+    if (!p) break;
+    int mo = (p - names) / 3 + 1;
+    long yy = y - (mo <= 2);                  // dagen sinds 1 januari 1970
+    long doy = (153 * (mo + (mo > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+    long days = yy * 365 + yy / 4 - yy / 100 + yy / 400 + doy - 719468;
+    result = (time_t)days * 86400 + h * 3600 + m * 60 + s;
+    break;
+  }
+  http.stop();
+  return result > 1700000000 ? result : 0;
+}
+
+void timeTask(void*) {
+  for (;;) {
+    delay(10000);                             // NTP krijgt eerst de kans
+    if (ntpOk) break;
+    if (WiFi.status() != WL_CONNECTED) continue;
+    time_t t = httpTime();
+    if (!t) { Serial.println("Tijd ophalen via website mislukt"); delay(50000); continue; }
+    if (!ntpOk) {
+      struct timeval tv = { t, 0 };
+      settimeofday(&tv, nullptr);
+      Serial.println("Tijd opgehaald via website");
+    }
+    delay(6UL * 3600 * 1000);                 // klok bijstellen, 4x per dag
+  }
+  vTaskDelete(nullptr);
+}
+
 // --- Wifi herstellen --------------------------------------------------
 // Draait in de loop zonder te wachten, zodat de animaties doorlopen.
 //  - Hotspot-modus: zoek elke minuut opnieuw het IoT-netwerk, behalve als er
@@ -967,7 +1108,9 @@ void setup() {
 
   for (int c = 0; c < GRID_COLS; c++) { drop[c] = -random8(0, 8); dropSpeed[c] = 1.0f; }
 
+  sntp_set_time_sync_notification_cb([](struct timeval*) { ntpOk = true; });
   startWifi();
+  xTaskCreate(timeTask, "tijd", 6144, nullptr, 1, nullptr);
   setupRoutes();
   server.begin();
   lastFrameMs = millis();
@@ -983,6 +1126,7 @@ void loop() {
   static uint32_t lastRender = 0;
   if (millis() - lastRender >= 16) {       // ~60 fps
     lastRender = millis();
+    handleXmas();
     handleAutoCycle();
     renderFrame();
   }

@@ -73,6 +73,16 @@
 // Tijdzone voor de openingstijden (Nederland, met zomertijd)
 #define TIMEZONE       "CET-1CEST,M3.5.0,M10.5.0/3"
 
+// ---------- Kerst ----------
+// De modus "Kerst" bestaat alleen van en met XMAS_FROM tot en met XMAS_TO
+// (jjjjmmdd). Hij start dan één keer vanzelf; daarna komt de vorige modus terug.
+#define XMAS_FROM      20261214
+#define XMAS_TO        20261220
+
+// Reserve als de tijdserver (NTP) geblokkeerd is: de tijd uit het antwoord van
+// deze website. Er worden geen gegevens meegestuurd.
+#define TIME_HTTP_HOST "www.google.com"
+
 // Controle op de wachtwoorden uit secrets.h
 #if !defined(AP_PASS) || !defined(OTA_PASS)
   #error "AP_PASS of OTA_PASS ontbreekt in include/secrets.h (zie secrets.example.h)"

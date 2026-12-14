@@ -137,7 +137,8 @@ function apply(s){
   const first = !S.modes.length;
   S = Object.assign(S, s);
   if(first){ buildGrid(); buildModes(); }
-  [...$('modes').children].forEach((b,i)=>b.classList.toggle('on', i===S.mode));
+  [...$('modes').children].forEach((b,i)=>{ b.classList.toggle('on', i===S.mode);
+    if(S.modes[i]==='Kerst') b.style.display = S.xmas ? '' : 'none'; });
   if(document.activeElement!==$('bri')) $('bri').value=S.bri;
   if(document.activeElement!==$('speed')) $('speed').value=S.speed;
   if(document.activeElement!==$('autoMin')) $('autoMin').value=S.autoMin;

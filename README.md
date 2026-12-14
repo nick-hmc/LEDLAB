@@ -41,6 +41,7 @@ Het wachtwoord (`OTA_PASS`) komt uit `include/secrets.h`; PlatformIO leest het d
 
 - **Live voorbeeld van het paneel.** Tik op een vakje en er gaat een rimpeling van licht over het echte paneel.
 - **Modi**: Vast, Ademen, Regenboog, Golf, Sterren, Regen, Vuur, Slang, Tekenen en Test.
+- **Kerst**: kerstlampjes, sneeuw en een zuurstok, om de 20 seconden iets anders. Deze modus bestaat alleen van 14 tot en met 20 december 2026 (`XMAS_FROM` en `XMAS_TO` in `include/config.h`). Hij start één keer vanzelf en daarna komt de vorige modus terug.
 - **Tekenen**: veeg over de vakjes om ze in de gekozen kleur te zetten, met een gum, *Alles vullen* en *Wissen*.
 - **Kleur, helderheid en snelheid**.
 - **Automatisch wisselen** tussen animaties, elke 1 tot 30 minuten.
@@ -68,7 +69,7 @@ Wat je ziet:
 
 De tijden pas je aan op de webpagina. Met *Opening bekijken* en *Sluiting bekijken* zie je de shows meteen. Als iemand tijdens sluitingstijd iets aanpast, blijft dat staan tot de volgende wissel van het rooster. De knop *Terug naar rooster* zet het meteen terug.
 
-De tijd komt via internet (NTP) als de ESP32 op het IoT-netwerk zit. In hotspot-modus neemt hij de tijd over van de telefoon die de pagina opent.
+De tijd komt via internet als de ESP32 op het IoT-netwerk zit: via NTP, of via een website als het netwerk NTP blokkeert. In hotspot-modus neemt hij de tijd over van de telefoon die de pagina opent.
 
 ## Hardware-instellingen (`include/config.h`)
 
