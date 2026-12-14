@@ -13,6 +13,8 @@ Daarna is de pagina te openen via `http://ledlab.local` of via het IP-adres.
 
 Lukt het niet om met het IoT-netwerk te verbinden, of is `WIFI_SSID` leeg? Dan start de ESP32 een eigen hotspot **LED-Lab** (met het wachtwoord `AP_PASS`) en opent de pagina vanzelf.
 
+In hotspot-modus zoekt de ESP32 elke minuut opnieuw het IoT-netwerk, zolang niemand met de hotspot verbonden is. Zodra dat lukt, gaat de hotspot uit. Valt de wifi later weg, dan verbindt hij ook vanzelf opnieuw.
+
 ### Vast IP-adres
 
 Vul `FIXED_IP` in `include/secrets.h` in om steeds hetzelfde adres te houden, bijvoorbeeld voor een QR-code. Deelt het netwerk een ander adres uit, dan neemt de ESP32 `FIXED_IP` zelf, zolang geen ander apparaat het gebruikt. Is het bezet of weigert het netwerk het, dan houdt hij het uitgedeelde adres; dat staat in de Serial Monitor. Een reservering door de netwerkbeheerder blijft de enige echte garantie.

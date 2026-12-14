@@ -897,6 +897,59 @@ void startWifi() {
   ArduinoOTA.begin();
 }
 
+// --- Wifi herstellen --------------------------------------------------
+// Draait in de loop zonder te wachten, zodat de animaties doorlopen.
+//  - Hotspot-modus: zoek elke minuut opnieuw het IoT-netwerk, behalve als er
+//    iemand met de hotspot verbonden is. Gelukt? Dan gaat de hotspot uit.
+//  - Verbinding weggevallen: probeer elke halve minuut opnieuw.
+void handleWifi() {
+  static const uint32_t RETRY_AP_MS = 60000, RETRY_STA_MS = 30000, TRY_MS = 15000;
+  static uint32_t last = millis();
+  static bool trying = false, wasLost = false;
+  if (strlen(WIFI_SSID) == 0) return;
+  bool online = WiFi.status() == WL_CONNECTED;
+
+  if (apMode) {
+    if (trying && online) {
+      trying = false;
+      apMode = false;
+      dns.stop();
+      WiFi.softAPdisconnect(true);
+      WiFi.mode(WIFI_STA);
+      WiFi.setSleep(false);
+      claimFixedIp();
+      configTzTime(TIMEZONE, "pool.ntp.org", "time.google.com");
+      Serial.printf("Wifi gevonden, hotspot uit. Open http://%s\n", WiFi.localIP().toString().c_str());
+    } else if (trying && millis() - last > TRY_MS) {
+      trying = false;                  // niet gelukt, alleen de hotspot houden
+      last = millis();
+      WiFi.disconnect();
+      WiFi.mode(WIFI_AP);
+    } else if (!trying && millis() - last > RETRY_AP_MS) {
+      last = millis();
+      if (WiFi.softAPgetStationNum() > 0) return;
+      trying = true;
+      Serial.println("IoT-netwerk opnieuw zoeken");
+      WiFi.mode(WIFI_AP_STA);
+      WiFi.begin(WIFI_SSID, WIFI_PASS);
+    }
+    return;
+  }
+
+  if (!online) {
+    if (!wasLost) { wasLost = true; last = millis(); Serial.println("Wifi weggevallen"); }
+    else if (millis() - last > RETRY_STA_MS) {
+      last = millis();
+      Serial.println("Opnieuw verbinden");
+      WiFi.reconnect();
+    }
+  } else if (wasLost) {
+    wasLost = false;
+    claimFixedIp();
+    Serial.printf("Weer verbonden. Open http://%s\n", WiFi.localIP().toString().c_str());
+  }
+}
+
 // ---------------------------------------------------------------------
 //  Setup & loop
 // ---------------------------------------------------------------------
@@ -923,6 +976,7 @@ void setup() {
 
 void loop() {
   if (apMode) dns.processNextRequest();
+  handleWifi();
   ArduinoOTA.handle();
   server.handleClient();
 
