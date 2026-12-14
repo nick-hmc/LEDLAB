@@ -166,7 +166,6 @@ uint32_t lastFrameMs = 0;
 
 uint8_t twinkle[NUM_SLOTS];
 uint8_t twinkleHue[NUM_SLOTS];
-uint8_t heat[GRID_COLS][GRID_ROWS];
 float   drop[GRID_COLS];
 float   dropSpeed[GRID_COLS];
 
@@ -228,20 +227,37 @@ void renderRain() {
   }
 }
 
+// Vuur: vloeiende ruis die omhoog stroomt, dus geen losse sprongen per beeld.
+// Onderaan heet (goud), naar boven toe via oranje en rood naar donker.
+DEFINE_GRADIENT_PALETTE(FIRE_GP) {
+    0,   6,   0,  0,
+   70, 110,   0,  0,
+  130, 230,  25,  0,
+  190, 255, 110,  0,
+  255, 255, 190, 20
+};
+
 void renderFire() {
-  // Fire2012-variant per kolom; vuur komt van onderen (rij GRID_ROWS-1)
-  uint8_t cooling = 55, sparking = 90 + st.speed;
+  static const CRGBPalette16 palette = FIRE_GP;
+  static float level[NUM_SLOTS];
+  static uint32_t flow = 0, last = millis();
+  uint32_t dt = min<uint32_t>(millis() - last, 100);
+  last = millis();
+  flow += dt * (100 + st.speed * 3);            // 1000 = 1 stap in de ruis
+  uint16_t up = flow / 1000, slow = flow / 4000;
+  float mix = 1.0f - expf(-(float)dt / 120.0f); // hitte loopt er rustig achteraan
+
   for (int c = 0; c < GRID_COLS; c++) {
-    for (int r = 0; r < GRID_ROWS; r++)
-      heat[c][r] = qsub8(heat[c][r], random8(0, ((cooling * 10) / GRID_ROWS) + 2));
-    for (int r = 0; r < GRID_ROWS - 2; r++)  // warmte stijgt (naar rij 0)
-      heat[c][r] = (heat[c][r + 1] + heat[c][r + 2] + heat[c][r + 2]) / 3;
-    if (random8() < sparking) {
-      int y = GRID_ROWS - 1 - random8(2);
-      heat[c][y] = qadd8(heat[c][y], random8(160, 255));
+    // elke kolom heeft een vlam die langzaam hoger en lager wordt
+    float height = 0.75f + (inoise8(c * 140 + 5000, slow) - 128) / 220.0f;
+    for (int r = 0; r < GRID_ROWS; r++) {
+      float y = (GRID_ROWS - 1 - r) / (float)(GRID_ROWS - 1);   // 0 onder, 1 boven
+      float lick = (inoise8(c * 110, r * 75 + up, slow) - 128) / 128.0f;
+      float target = constrain(1.0f - y * 0.75f / height + lick * (0.35f + 0.35f * y), 0.0f, 1.0f);
+      float& l = level[gridIndex(c, r)];
+      l += (target - l) * mix;
+      frame[gridIndex(c, r)] = ColorFromPalette(palette, (uint8_t)(l * 240), 255, LINEARBLEND);
     }
-    for (int r = 0; r < GRID_ROWS; r++)
-      frame[gridIndex(c, r)] = HeatColor(heat[c][r]);
   }
 }
 
