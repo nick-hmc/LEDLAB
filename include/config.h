@@ -75,7 +75,8 @@
 
 // ---------- Kerst ----------
 // De modus "Kerst" bestaat alleen van en met XMAS_FROM tot en met XMAS_TO
-// (jjjjmmdd). Hij start dan één keer vanzelf; daarna komt de vorige modus terug.
+// (jjjjmmdd). Hij start dan vanzelf na elke herstart; na afloop komt de vorige
+// modus terug.
 #define XMAS_FROM      20261214
 #define XMAS_TO        20261220
 

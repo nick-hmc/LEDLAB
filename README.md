@@ -41,7 +41,7 @@ Het wachtwoord (`OTA_PASS`) komt uit `include/secrets.h`; PlatformIO leest het d
 
 - **Live voorbeeld van het paneel.** Tik op een vakje en er gaat een rimpeling van licht over het echte paneel.
 - **Modi**: Vast, Ademen, Regenboog, Golf, Sterren, Regen, Vuur, Slang, Tekenen en Test.
-- **Kerst**: kerstlampjes, sneeuw en een zuurstok, om de 20 seconden iets anders. Deze modus bestaat alleen van 14 tot en met 20 december 2026 (`XMAS_FROM` en `XMAS_TO` in `include/config.h`). Hij start één keer vanzelf en daarna komt de vorige modus terug.
+- **Kerst**: kerstlampjes, sneeuw en een zuurstok, om de 20 seconden iets anders. Deze modus bestaat alleen van 14 tot en met 20 december 2026 (`XMAS_FROM` en `XMAS_TO` in `include/config.h`). In die week start hij vanzelf na elke herstart; na afloop komt de vorige modus terug.
 - **Tekenen**: veeg over de vakjes om ze in de gekozen kleur te zetten, met een gum, *Alles vullen* en *Wissen*.
 - **Kleur, helderheid en snelheid**.
 - **Automatisch wisselen** tussen animaties, elke 1 tot 30 minuten.

@@ -552,16 +552,17 @@ bool xmasActive() {
   return active = day >= XMAS_FROM && day <= XMAS_TO;
 }
 
-// Start Kerst één keer vanzelf, en zet na afloop de vorige modus terug
+// Start Kerst vanzelf na elke herstart (zodra de tijd bekend is), en zet na
+// afloop de vorige modus terug. Wie zelf een andere modus kiest, houdt die tot
+// de volgende herstart.
 void handleXmas() {
   if (!timeValid()) return;
   if (xmasActive()) {
     static bool checked = false;
     if (checked) return;
     checked = true;
-    if (prefs.getUInt("xmasSeen", 0) == XMAS_FROM) return;
-    prefs.putUInt("xmasSeen", XMAS_FROM);
-    if (st.mode != M_XMAS) prefs.putUChar("xmasPrev", st.mode);
+    if (st.mode == M_XMAS) return;
+    prefs.putUChar("xmasPrev", st.mode);
     st.mode = M_XMAS;
     markDirty();
   } else if (st.mode == M_XMAS) {
