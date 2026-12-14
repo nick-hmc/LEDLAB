@@ -21,6 +21,14 @@ Zit de ESP32 eenmaal op het IoT-netwerk, dan kun je nieuwe versies zonder kabel 
 pio run -e huzzah32_ota -t upload
 ```
 
+Zit je computer op een ander netwerk dan de ESP32, dan werkt de naam `ledlab.local` niet. Gebruik dan het IP-adres uit de Serial Monitor:
+
+```
+pio run -e huzzah32_ota -t upload --upload-port <ip-adres>
+```
+
+Een gewone **Upload** (zonder env te kiezen) gaat altijd via USB.
+
 Het wachtwoord (`OTA_PASS`) komt uit `include/secrets.h`; PlatformIO leest het daar zelf uit. Verander je het, upload dan één keer via USB, want de ESP32 kent dan nog het oude wachtwoord.
 
 ## Wat kan de webpagina?
