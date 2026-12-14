@@ -10,3 +10,6 @@
 
 // Wachtwoord voor draadloos uploaden (minimaal 8 tekens: letters, cijfers, - en _)
 #define OTA_PASS   ""
+
+// Vast IP-adres op het IoT-netwerk (leeg = automatisch)
+#define FIXED_IP   ""

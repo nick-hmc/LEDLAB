@@ -57,6 +57,13 @@
   #define WIFI_PASS    ""
 #endif
 
+// Vast IP-adres op het IoT-netwerk, bijv. voor een QR-code. Staat in secrets.h.
+// Leeg = het adres dat het netwerk uitdeelt. Gateway, masker en DNS komen altijd
+// van het netwerk zelf.
+#ifndef FIXED_IP
+  #define FIXED_IP     ""
+#endif
+
 // Eigen hotspot (als WIFI_SSID leeg is of verbinden mislukt)
 #define AP_SSID        "LED-Lab"
 

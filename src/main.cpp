@@ -15,6 +15,10 @@
 #include <ESPmDNS.h>
 #include <Preferences.h>
 #include <ArduinoOTA.h>
+#include <esp_netif.h>
+#include <esp_netif_net_stack.h>
+#include <lwip/etharp.h>
+#include <lwip/priv/tcpip_priv.h>
 
 #include "config.h"
 #include "webpage.h"
@@ -780,6 +784,72 @@ void setupRoutes() {
 // ---------------------------------------------------------------------
 //  Wifi
 // ---------------------------------------------------------------------
+
+// --- Vast IP-adres (FIXED_IP) ----------------------------------------
+// Het netwerk deelt zelf adressen uit (DHCP). Krijgen we een ander adres dan
+// FIXED_IP, dan nemen we FIXED_IP zelf, maar alleen als niemand anders het
+// gebruikt en het netwerk het accepteert. Anders houden we het DHCP-adres.
+struct ArpCall { struct tcpip_api_call_data call; struct netif* nif; ip4_addr_t ip; bool clear; bool found; };
+
+static err_t arpSend(struct tcpip_api_call_data* p) {
+  ArpCall* a = (ArpCall*)p;
+  if (a->clear) etharp_cleanup_netif(a->nif);
+  return etharp_request(a->nif, &a->ip);
+}
+static err_t arpLookup(struct tcpip_api_call_data* p) {
+  ArpCall* a = (ArpCall*)p;
+  struct eth_addr* mac; const ip4_addr_t* found;
+  a->found = etharp_find_addr(a->nif, &a->ip, &mac, &found) >= 0;
+  return ERR_OK;
+}
+
+// Antwoordt er een apparaat op dit adres?
+bool arpAnswers(IPAddress ip) {
+  esp_netif_t* sta = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
+  if (!sta) return false;
+  ArpCall a = {};
+  a.nif = (struct netif*)esp_netif_get_netif_impl(sta);
+  a.ip.addr = (uint32_t)ip;
+  for (int i = 0; i < 4; i++) {
+    a.clear = (i == 0);
+    tcpip_api_call(arpSend, &a.call);
+    delay(300);
+    tcpip_api_call(arpLookup, &a.call);
+    if (a.found) return true;
+  }
+  return false;
+}
+
+void claimFixedIp() {
+  IPAddress want;
+  if (strlen(FIXED_IP) == 0) return;
+  if (!want.fromString(FIXED_IP)) { Serial.println("FIXED_IP is geen geldig adres"); return; }
+
+  IPAddress ip = WiFi.localIP(), gw = WiFi.gatewayIP(), mask = WiFi.subnetMask();
+  IPAddress dns1 = WiFi.dnsIP(0), dns2 = WiFi.dnsIP(1);
+  Serial.printf("Via DHCP: %s, gateway %s, masker %s\n", ip.toString().c_str(),
+                gw.toString().c_str(), mask.toString().c_str());
+  if (ip == want) return;                       // netwerk geeft het al: zo laten
+  if (((uint32_t)ip & (uint32_t)mask) != ((uint32_t)want & (uint32_t)mask)) {
+    Serial.printf("Vast adres %s past niet in dit netwerk\n", FIXED_IP);
+    return;
+  }
+  if (arpAnswers(want)) {
+    Serial.printf("Vast adres %s is al in gebruik\n", FIXED_IP);
+    return;
+  }
+  WiFi.config(want, gw, mask, dns1, dns2);
+  delay(200);
+  if (WiFi.localIP() == want && arpAnswers(gw)) {
+    Serial.printf("Vast adres %s ingesteld\n", FIXED_IP);
+    return;
+  }
+  Serial.println("Netwerk accepteert het vaste adres niet, terug naar DHCP");
+  WiFi.config(INADDR_NONE, INADDR_NONE, INADDR_NONE);
+  uint32_t t0 = millis();
+  while (((uint32_t)WiFi.localIP() == 0 || WiFi.localIP() == want) && millis() - t0 < 10000) delay(100);
+}
+
 void startWifi() {
   WiFi.setHostname(HOSTNAME);
   bool connected = false;
@@ -802,6 +872,7 @@ void startWifi() {
   }
 
   if (connected) {
+    claimFixedIp();
     Serial.printf("Verbonden! Open http://%s of http://%s.local\n",
                   WiFi.localIP().toString().c_str(), HOSTNAME);
   } else {
