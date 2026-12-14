@@ -42,6 +42,7 @@ Het wachtwoord (`OTA_PASS`) komt uit `include/secrets.h`; PlatformIO leest het d
 - **Live voorbeeld van het paneel.** Tik op een vakje en er gaat een rimpeling van licht over het echte paneel.
 - **Modi**: Vast, Ademen, Regenboog, Golf, Sterren, Regen, Vuur, Slang, Tekenen en Test.
 - **Kerst**: kerstlampjes, sneeuw en een zuurstok, om de 20 seconden iets anders. Deze modus bestaat alleen van 14 tot en met 20 december 2026 (`XMAS_FROM` en `XMAS_TO` in `include/config.h`). In die week start hij vanzelf na elke herstart; na afloop komt de vorige modus terug.
+- **Tekst**: typ een woord van maximaal 32 tekens (A-Z, 0-9 en `! ? . - + : ' / *`, waarbij `*` een hartje is). De letters verschijnen één voor één of schuiven omhoog, in de gekozen kleur en snelheid.
 - **Tekenen**: veeg over de vakjes om ze in de gekozen kleur te zetten, met een gum, *Alles vullen* en *Wissen*.
 - **Kleur, helderheid en snelheid**.
 - **Automatisch wisselen** tussen animaties, elke 1 tot 30 minuten.
@@ -84,6 +85,7 @@ De tijd komt via internet als de ESP32 op het IoT-netwerk zit: via NTP, of via e
 | `LED_OFFSET` | 0 | Leds vóór de eerste sleuf |
 | `COLUMN_MAJOR` / `SERPENTINE` | 1 / 1 | Hoe de strip langs de sleuven loopt |
 | `ROTATE_180` | 1 | Draait het hele beeld 180 graden |
+| `MIRROR_X` | 0 | Wisselt links en rechts, als letters in spiegelbeeld staan |
 | `MAX_MILLIAMPS` | 4000 | Stroomgrens; FastLED dimt automatisch |
 
 **Klopt de volgorde niet?** Kies de modus **Test**. Dan lichten de vakjes één voor één op, rij voor rij vanaf linksboven (dat vakje is groen). Gaat het op het paneel anders, pas dan `ROTATE_180`, `COLUMN_MAJOR`, `SERPENTINE`, `LEDS_PER_SLOT` of `LED_OFFSET` aan.

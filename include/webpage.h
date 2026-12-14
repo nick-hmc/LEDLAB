@@ -45,12 +45,13 @@ const char INDEX_HTML[] PROGMEM = R"HTML(<!DOCTYPE html>
   summary{cursor:pointer;display:flex;justify-content:space-between;align-items:baseline;gap:10px}
   summary .lbl{margin:0} summary .lbl::before{content:'▸ '} details[open] summary .lbl::before{content:'▾ '}
   summary::-webkit-details-marker{display:none}
-  #holNext{font-size:13px;color:var(--mut);text-align:right}
+  .sum{font-size:13px;color:var(--mut);text-align:right}
   .hol{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
   .hol input{flex:1 1 118px;min-width:0;background:#2c2520;color:var(--txt);color-scheme:dark;border:1px solid var(--line);border-radius:8px;padding:6px;font:inherit;font-size:13px}
   @media (min-width:900px){.hol input.nm{flex:2 1 130px}}
   @media (max-width:899px){.hol input.nm{flex-basis:100%}}
   .hol button{padding:4px 11px}
+  #text{flex:3;min-width:0;background:#2c2520;color:var(--txt);border:1px solid var(--line);border-radius:10px;padding:10px;font:inherit;font-size:16px;text-transform:uppercase}
   .two{display:flex;gap:8px;margin-top:10px}.two button{flex:1}
   [hidden]{display:none!important}
   .col{display:contents}   /* telefoon: alles onder elkaar */
@@ -96,6 +97,11 @@ const char INDEX_HTML[] PROGMEM = R"HTML(<!DOCTYPE html>
   <div class="card">
     <div class="lbl">Modus</div>
     <div class="modes" id="modes"></div>
+    <div id="textTools" hidden>
+      <form class="two" id="textForm"><input id="text" maxlength="32" placeholder="Bijvoorbeeld OPEN" autocomplete="off" enterkeyhint="go"><button id="textGo">Tonen</button></form>
+      <div class="two"><button id="ts0">Letter voor letter</button><button id="ts1">Schuiven</button></div>
+      <p class="hint">Korte woorden lees je het best. Kleur en snelheid kies je hieronder.</p>
+    </div>
   </div>
 
   <div class="card">
@@ -116,25 +122,24 @@ const char INDEX_HTML[] PROGMEM = R"HTML(<!DOCTYPE html>
       <span id="autoMinTxt" style="width:60px;white-space:nowrap">5 min</span>
     </div>
   </div>
-
-  <details class="card">
-    <summary><span class="lbl">Vakanties</span> <span id="holNext"></span></summary>
-    <div id="hols"></div>
-    <div class="two"><button id="holAdd">Toevoegen</button><button id="holSave">Opslaan</button></div>
-    <p class="hint">Tijdens een vakantie is het lab dicht en blijft het paneel uit. Einddatum telt mee.</p>
-  </details>
   </div>
 
   <div class="col" id="sched">
-  <div class="card">
-    <div class="lbl">Openingstijden lab</div>
+  <details class="card">
+    <summary><span class="lbl">Openingstijden lab</span> <span class="sum" id="schedSum"></span></summary>
     <div class="row"><span>Rooster</span><button id="schedEn" style="min-width:60px">Aan</button></div>
     <div class="row"><span>Nachtstand</span><input type="range" id="night" min="0" max="120"></div>
     <div class="week" id="week"></div>
     <div class="two"><button id="saveWeek">Opslaan</button></div>
     <div class="two"><button id="showOpen">Opening bekijken</button><button id="showClose">Sluiting bekijken</button></div>
     <p class="hint">Een kwartier voor opening gaan de vakjes één voor één aan, het laatste halfuur loopt een zandloper leeg en elk heel uur komt er een regenboog voorbij.</p>
-  </div>
+  </details>
+  <details class="card">
+    <summary><span class="lbl">Vakanties</span> <span class="sum" id="holNext"></span></summary>
+    <div id="hols"></div>
+    <div class="two"><button id="holAdd">Toevoegen</button><button id="holSave">Opslaan</button></div>
+    <p class="hint">Tijdens een vakantie is het lab dicht en blijft het paneel uit. Einddatum telt mee.</p>
+  </details>
   </div>
 </main>
 
@@ -142,6 +147,7 @@ const char INDEX_HTML[] PROGMEM = R"HTML(<!DOCTYPE html>
 const $ = id => document.getElementById(id);
 const PAINT = 8;
 const SWATCHES = ['#ff8c28','#ffffff','#ff2a2a','#ffd400','#2aff6a','#00c8ff','#3a4bff','#c43aff','#ff3aa8'];
+let textDirty = false;
 let S = {mode:0, cols:4, rows:9, modes:[]}, erasing = false, cells = [];
 
 async function post(path, params){
@@ -190,9 +196,13 @@ function apply(s){
   $('clock').textContent = S.clock || '';
   $('resume').hidden = !S.override;
   $('schedEn').textContent = S.sched ? 'Aan' : 'Uit';
+  $('schedSum').textContent = S.sched ? 'rooster aan' : 'rooster uit';
   $('schedEn').classList.toggle('on', S.sched);
   if(document.activeElement!==$('night')) $('night').value = S.nightBri;
   fillWeek(); fillHols();
+  $('textTools').hidden = S.modes[S.mode]!=='Tekst';
+  if(document.activeElement!==$('text') && !textDirty) $('text').value = S.text||'';
+  $('ts0').classList.toggle('on', !S.textStyle); $('ts1').classList.toggle('on', !!S.textStyle);
   const paint = S.mode===PAINT;
   $('paintTools').hidden = !paint;
   $('hint').textContent = paint ? 'Teken door over de vakjes te vegen' :
@@ -265,6 +275,15 @@ $('saveWeek').onclick = ()=>{
   weekDirty=false; post('/api/schedule',{w:v.join(',')});
   $('saveWeek').textContent='Opgeslagen ✓'; setTimeout(()=>$('saveWeek').textContent='Opslaan',1500);
 };
+
+// --- tekst ---
+$('text').oninput = ()=>textDirty=true;
+$('textForm').onsubmit = e=>{ e.preventDefault();
+  const t=$('text').value.replace(/[\u2665\u2764]\ufe0f?/g,'*').normalize('NFD').replace(/[^\x20-\x7e]/g,'');
+  if(!/[a-z0-9!?.+:'\/*-]/i.test(t)) return;
+  textDirty=false; $('text').blur(); post('/api/text',{t}); };
+$('ts0').onclick = ()=>post('/api/text',{s:0});
+$('ts1').onclick = ()=>post('/api/text',{s:1});
 
 // --- vakanties ---
 let holDirty = false, holSeen = '';

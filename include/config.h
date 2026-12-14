@@ -36,6 +36,9 @@
 //   1 = alles 180 graden gedraaid (geldt voor alle modi en shows), 0 = normaal.
 #define ROTATE_180     1
 
+// Staan letters in de modus Tekst in spiegelbeeld? Zet dit dan op 1.
+#define MIRROR_X       0
+
 // Stroombegrenzing: FastLED dimt automatisch als het hierboven komt.
 #define LED_VOLTS      5
 #define MAX_MILLIAMPS  4000

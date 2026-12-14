@@ -23,6 +23,7 @@
 
 #include "config.h"
 #include "webpage.h"
+#include "font.h"
 
 // ---------------------------------------------------------------------
 //  Afgeleide constanten
@@ -39,11 +40,11 @@ CRGB paint[NUM_SLOTS];   // tekening voor modus "Tekenen"
 // ---------------------------------------------------------------------
 enum Mode : uint8_t {
   M_SOLID = 0, M_BREATHE, M_RAINBOW, M_WAVE, M_TWINKLE,
-  M_RAIN, M_FIRE, M_SNAKE, M_PAINT, M_TEST, M_XMAS, M_COUNT
+  M_RAIN, M_FIRE, M_SNAKE, M_PAINT, M_TEST, M_XMAS, M_TEXT, M_COUNT
 };
 static const char* MODE_NAMES[M_COUNT] = {
   "Vast", "Ademen", "Regenboog", "Golf", "Sterren",
-  "Regen", "Vuur", "Slang", "Tekenen", "Test", "Kerst"
+  "Regen", "Vuur", "Slang", "Tekenen", "Test", "Kerst", "Tekst"
 };
 
 // ---------------------------------------------------------------------
@@ -68,6 +69,9 @@ void markDirty() { dirty = true; dirtySince = millis(); }
 //  Indeling: sleuf (kolom, rij) -> index op de strip
 // ---------------------------------------------------------------------
 int slotChainIndex(int c, int r) {
+#if MIRROR_X
+  c = GRID_COLS - 1 - c;
+#endif
 #if ROTATE_180
   c = GRID_COLS - 1 - c;
   r = GRID_ROWS - 1 - r;
@@ -277,6 +281,74 @@ void renderSnake() {
 
 void renderPaint() {
   memcpy(frame, paint, sizeof(frame));
+}
+
+// --- Tekst -----------------------------------------------------------
+// Stijl 0: de letters verschijnen één voor één, midden op het paneel.
+// Stijl 1: de tekst schuift van onder naar boven, eerste letter voorop.
+static const int MAX_TEXT = 32;
+char    text[MAX_TEXT + 1] = "HMC LAB";
+uint8_t textStyle = 0;
+float   textPos = 0;
+
+// Alleen tekens die in het lettertype zitten; false als er niets overblijft
+bool setText(const char* in) {
+  char out[MAX_TEXT + 1];
+  int n = 0;
+  bool any = false;
+  for (; *in && n < MAX_TEXT; in++) {
+    char ch = toupper((unsigned char)*in);
+    if (ch == ' ') { if (n && out[n - 1] != ' ') out[n++] = ch; }
+    else if (glyphRows(ch)) { out[n++] = ch; any = true; }
+  }
+  if (!any) return false;
+  if (out[n - 1] == ' ') n--;
+  out[n] = 0;
+  strcpy(text, out);
+  textPos = 0;
+  return true;
+}
+
+void renderText() {
+  static uint32_t last = 0;
+  float dt = min<uint32_t>(millis() - last, 100) / 1000.0f;
+  last = millis();
+  int len = strlen(text);
+  const int left = (GRID_COLS - 4) / 2;
+
+  if (textStyle == 0) {
+    float secs = 0.25f + 1.6f * powf(1.0f - st.speed / 101.0f, 1.5f);   // per letter
+    textPos += dt / secs;
+    if (textPos >= len + 1) textPos = 0;           // één tel donker na het woord
+    int i = (int)textPos;
+    float f = (textPos - i) * secs;                // seconden in deze letter
+    const float FADE = 0.1f;
+    float v = constrain(min(f, secs - f) / FADE, 0.0f, 1.0f);
+    uint32_t rows = i < len ? glyphRows(text[i]) : 0;
+    const int top = (GRID_ROWS - GLYPH_ROWS) / 2;
+    for (int r = 0; r < GRID_ROWS; r++)
+      for (int c = 0; c < GRID_COLS; c++) {
+        CRGB px = glyphOn(rows, c - left, r - top) ? st.color : CRGB(CRGB::Black);
+        frame[gridIndex(c, r)] = px.nscale8((uint8_t)(v * 255));
+      }
+    return;
+  }
+
+  const int STEP = GLYPH_ROWS + 2;                 // letter plus twee lege rijen
+  textPos += dt * (1.5f + st.speed * 0.12f);       // rijen per seconde
+  if (textPos >= len * STEP + GRID_ROWS) textPos = 0;
+  int whole = (int)textPos;
+  float part = textPos - whole;
+  auto lit = [&](int c, int y) -> float {          // y = rij in de hele tekst
+    if (y < 0 || y >= len * STEP) return 0;
+    return glyphOn(glyphRows(text[y / STEP]), c - left, y % STEP);
+  };
+  for (int r = 0; r < GRID_ROWS; r++)
+    for (int c = 0; c < GRID_COLS; c++) {
+      int y = r + whole - GRID_ROWS;
+      CRGB px = st.color;
+      frame[gridIndex(c, r)] = px.nscale8((uint8_t)(255 * (lit(c, y) * (1 - part) + lit(c, y + 1) * part)));
+    }
 }
 
 void renderTest() {
@@ -649,7 +721,7 @@ void handleXmas() {
     markDirty();
   } else if (st.mode == M_XMAS) {
     st.mode = prefs.getUChar("xmasPrev", M_WAVE);
-    if (st.mode >= M_XMAS || st.mode == M_TEST) st.mode = M_WAVE;
+    if (st.mode >= M_COUNT || st.mode == M_XMAS || st.mode == M_TEST) st.mode = M_WAVE;
     markDirty();
   }
 }
@@ -726,6 +798,7 @@ void renderFrame() {
     case M_SNAKE:   renderSnake();   break;
     case M_PAINT:   renderPaint();   break;
     case M_TEST:    renderTest();    break;
+    case M_TEXT:    renderText();    break;
     case M_XMAS:    if (xmasActive()) renderXmas(); else renderWave(); break;
   }
   if (st.mode != M_TEST && !showing) { renderChime(); renderRipples(); }
@@ -765,6 +838,8 @@ void saveState() {
   prefs.putUChar("nightBri", nightBri);
   prefs.putBytes("hol", holidays, sizeof(holidays));
   prefs.putUChar("holN", holidayCount);
+  prefs.putString("text", text);
+  prefs.putUChar("textStyle", textStyle);
   dirty = false;
 }
 
@@ -782,6 +857,8 @@ void loadState() {
   if (prefs.getBytesLength("sched") == sizeof(sched)) prefs.getBytes("sched", sched, sizeof(sched));
   schedEnabled = prefs.getBool("schedEn", true);
   nightBri = prefs.getUChar("nightBri", nightBri);
+  setText(prefs.getString("text", text).c_str());
+  textStyle = prefs.getUChar("textStyle", 0) ? 1 : 0;
   defaultHolidays();
   if (prefs.getBytesLength("hol") == sizeof(holidays)) {
     prefs.getBytes("hol", holidays, sizeof(holidays));
@@ -843,6 +920,8 @@ void sendState() {
     j += sched[d][1].start; j += ","; j += sched[d][1].end; j += "]";
   }
   j += "]";
+  j += ",\"text\":\""; j += text; j += "\"";   // alleen veilige tekens, zie setText
+  j += ",\"textStyle\":"; j += textStyle;
   j += ",\"holidays\":[";
   for (int i = 0; i < holidayCount; i++) {
     struct tm a = dayToTm(holidays[i].from), b = dayToTm(holidays[i].to);
@@ -929,6 +1008,20 @@ void setupRoutes() {
     st.mode = M_PAINT;
     markDirty();
     server.send(204);
+  });
+
+  // Tekst tonen: t = tekst, s = stijl (0 letter voor letter, 1 schuiven)
+  server.on("/api/text", HTTP_POST, []() {
+    if (server.hasArg("t") && !setText(server.arg("t").c_str())) {
+      server.send(400, "text/plain", "Geen leesbare tekens");
+      return;
+    }
+    if (server.hasArg("s")) { textStyle = server.arg("s") == "1" ? 1 : 0; textPos = 0; }
+    st.mode = M_TEXT;
+    lastAutoSwitch = millis();
+    if (labClosedNow()) manualOverride = true;
+    markDirty();
+    sendState();
   });
 
   server.on("/api/clear", HTTP_POST, []() {
