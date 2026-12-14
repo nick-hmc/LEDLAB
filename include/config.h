@@ -36,11 +36,14 @@
 #define MAX_MILLIAMPS  4000
 
 // ---------- Wifi ----------
-// De gegevens van het IoT-netwerk staan in include/secrets.h (niet in git).
-// Maak dat bestand door include/secrets.example.h te kopiëren.
-// Zonder secrets.h start de ESP32 alleen een eigen hotspot.
+// Alle wachtwoorden (IoT-netwerk, hotspot en draadloos uploaden) staan in
+// include/secrets.h (niet in git). Maak dat bestand door
+// include/secrets.example.h te kopiëren.
+// Is WIFI_SSID leeg, dan start de ESP32 alleen een eigen hotspot.
 #if __has_include("secrets.h")
   #include "secrets.h"
+#else
+  #error "include/secrets.h ontbreekt: kopieer include/secrets.example.h en vul hem in"
 #endif
 #ifndef WIFI_SSID
   #define WIFI_SSID    ""
@@ -51,7 +54,6 @@
 
 // Eigen hotspot (als WIFI_SSID leeg is of verbinden mislukt)
 #define AP_SSID        "LED-Lab"
-#define AP_PASS        "ledlab123"   // minimaal 8 tekens
 
 // Naam op het netwerk: http://ledlab.local
 #define HOSTNAME       "ledlab"
@@ -59,5 +61,12 @@
 // Tijdzone voor de openingstijden (Nederland, met zomertijd)
 #define TIMEZONE       "CET-1CEST,M3.5.0,M10.5.0/3"
 
-// Wachtwoord voor draadloos uploaden (moet gelijk zijn aan --auth in platformio.ini)
-#define OTA_PASS       "ledlab-ota"
+// Controle op de wachtwoorden uit secrets.h
+#if !defined(AP_PASS) || !defined(OTA_PASS)
+  #error "AP_PASS of OTA_PASS ontbreekt in include/secrets.h (zie secrets.example.h)"
+#else
+  static_assert(sizeof(AP_PASS) >= 9 && sizeof(AP_PASS) <= 64,
+                "Vul AP_PASS in include/secrets.h in (8 tot 63 tekens)");
+  static_assert(sizeof(OTA_PASS) >= 9,
+                "Vul OTA_PASS in include/secrets.h in (minimaal 8 tekens)");
+#endif

@@ -5,13 +5,13 @@ Firmware voor het ledpaneel in het lab: een Adafruit HUZZAH32 Feather (ESP32) me
 ## Openen in PlatformIO
 
 1. Open de map `LedLab` in VS Code met de PlatformIO-extensie (*PIO Home → Open Project*).
-2. Kopieer `include/secrets.example.h` naar `include/secrets.h` en vul de naam en het wachtwoord van het IoT-netwerk in. `secrets.h` staat in `.gitignore`, dus het wachtwoord komt niet in git.
+2. Kopieer `include/secrets.example.h` naar `include/secrets.h` en vul in: de naam en het wachtwoord van het IoT-netwerk, een wachtwoord voor de hotspot (`AP_PASS`) en een voor draadloos uploaden (`OTA_PASS`). Vul niets in `secrets.example.h` zelf in: alleen `secrets.h` staat in `.gitignore` en blijft dus uit git.
 3. Sluit de Feather aan via USB en kies **Upload** (env `huzzah32`). FastLED wordt automatisch gedownload.
 4. Open de **Serial Monitor** (115200 baud). Daar staat het IP-adres.
 
 Daarna is de pagina te openen via `http://ledlab.local` of via het IP-adres.
 
-Lukt het niet om met het IoT-netwerk te verbinden, of is er geen `secrets.h`? Dan start de ESP32 een eigen hotspot **LED-Lab** (wachtwoord `ledlab123`) en opent de pagina vanzelf.
+Lukt het niet om met het IoT-netwerk te verbinden, of is `WIFI_SSID` leeg? Dan start de ESP32 een eigen hotspot **LED-Lab** (met het wachtwoord `AP_PASS`) en opent de pagina vanzelf.
 
 ### Draadloos uploaden
 
@@ -21,7 +21,7 @@ Zit de ESP32 eenmaal op het IoT-netwerk, dan kun je nieuwe versies zonder kabel 
 pio run -e huzzah32_ota -t upload
 ```
 
-Het OTA-wachtwoord staat in `include/config.h` (`OTA_PASS`) en in `platformio.ini` (`--auth=`). Pas ze allebei aan als je een ander wachtwoord wilt.
+Het wachtwoord (`OTA_PASS`) komt uit `include/secrets.h`; PlatformIO leest het daar zelf uit. Verander je het, upload dan één keer via USB, want de ESP32 kent dan nog het oude wachtwoord.
 
 ## Wat kan de webpagina?
 

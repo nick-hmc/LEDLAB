@@ -4,3 +4,9 @@
 
 #define WIFI_SSID  "naam-van-het-iot-netwerk"
 #define WIFI_PASS  "wachtwoord"
+
+// Wachtwoord van de eigen hotspot "LED-Lab" (8 tot 63 tekens)
+#define AP_PASS    ""
+
+// Wachtwoord voor draadloos uploaden (minimaal 8 tekens: letters, cijfers, - en _)
+#define OTA_PASS   ""
