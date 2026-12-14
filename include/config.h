@@ -9,6 +9,7 @@
 #define LED_PIN        5          // datapin: pin "SCK" op de HUZZAH32 = GPIO5
 #define LED_TYPE       WS2812B    // WS2812B, SK6812, WS2811, ...
 #define COLOR_ORDER    GRB        // GRB voor de meeste WS2812B-strips
+#define VIVID_COLORS   1          // 1 = vollere kleuren, dichter bij het voorbeeld op je scherm
 
 // Opbouw van het paneel: kolommen x rijen sleuven
 #define GRID_COLS      4

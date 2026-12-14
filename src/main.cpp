@@ -80,11 +80,24 @@ int slotChainIndex(int c, int r) {
 
 int gridIndex(int c, int r) { return r * GRID_COLS + c; }
 
+// Schermkleuren zien er op leds bleek uit: kleine bijmengingen vallen daar veel
+// meer op. Dit verzwakt de zwakkere kanalen; helderheid en wit blijven gelijk.
+CRGB toLedColor(const CRGB& c) {
+#if VIVID_COLORS
+  uint16_t m = max(c.r, max(c.g, c.b));
+  if (m == 0) return c;
+  return CRGB(c.r * c.r / m, c.g * c.g / m, c.b * c.b / m);
+#else
+  return c;
+#endif
+}
+
 void pushFrameToStrip() {
   for (int r = 0; r < GRID_ROWS; r++) {
     for (int c = 0; c < GRID_COLS; c++) {
       int start = LED_OFFSET + slotChainIndex(c, r) * LEDS_PER_SLOT;
-      for (int k = 0; k < LEDS_PER_SLOT; k++) leds[start + k] = frame[gridIndex(c, r)];
+      CRGB col = toLedColor(frame[gridIndex(c, r)]);
+      for (int k = 0; k < LEDS_PER_SLOT; k++) leds[start + k] = col;
     }
   }
   FastLED.setBrightness(st.bri);

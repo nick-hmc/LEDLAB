@@ -69,6 +69,8 @@ De tijd komt via internet (NTP) als de ESP32 op het IoT-netwerk zit. In hotspot-
 | Instelling | Standaard | Uitleg |
 |---|---|---|
 | `LED_PIN` | 5 | Pin **SCK** op de HUZZAH32 |
+| `COLOR_ORDER` | GRB | Kleurvolgorde van de strip |
+| `VIVID_COLORS` | 1 | Vollere kleuren, dichter bij het voorbeeld op je scherm |
 | `LEDS_PER_SLOT` | 1 | Aantal leds achter één sleuf |
 | `LED_OFFSET` | 0 | Leds vóór de eerste sleuf |
 | `COLUMN_MAJOR` / `SERPENTINE` | 1 / 1 | Hoe de strip langs de sleuven loopt |
