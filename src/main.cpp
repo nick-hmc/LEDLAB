@@ -80,13 +80,22 @@ int slotChainIndex(int c, int r) {
 
 int gridIndex(int c, int r) { return r * GRID_COLS + c; }
 
-// Schermkleuren zien er op leds bleek uit: kleine bijmengingen vallen daar veel
-// meer op. Dit verzwakt de zwakkere kanalen; helderheid en wit blijven gelijk.
+// Schermkleuren zien er op leds bleek uit: een beetje bijgemengd wit valt daar
+// veel meer op. Dit haalt dat wit eruit en verzwakt de mengkleur. De helderheid
+// blijft gelijk, en wit en grijs blijven wit en grijs.
 CRGB toLedColor(const CRGB& c) {
 #if VIVID_COLORS
-  uint16_t m = max(c.r, max(c.g, c.b));
-  if (m == 0) return c;
-  return CRGB(c.r * c.r / m, c.g * c.g / m, c.b * c.b / m);
+  float hi = max(c.r, max(c.g, c.b));
+  float lo = min(c.r, min(c.g, c.b));
+  if (hi == lo) return c;
+  float w = lo / hi;
+  float white = hi * w * w * w * w;             // bijna weg, behalve bij (bijna) wit
+  auto channel = [&](uint8_t x) -> uint8_t {
+    float h = (x - lo) / (hi - lo);             // 0 = zwakste, 1 = sterkste kanaal
+    h = 0.25f * h + 0.75f * h * h;
+    return (uint8_t)(white + (hi - white) * h + 0.5f);
+  };
+  return CRGB(channel(c.r), channel(c.g), channel(c.b));
 #else
   return c;
 #endif
