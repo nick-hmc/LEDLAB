@@ -60,7 +60,7 @@ Het paneel volgt het rooster van het lab (standaard ingesteld):
 
 Wat je ziet:
 
-- **Gesloten**: nachtstand, zacht gloeiend. Zet de schuif *Nachtstand* op 0 om het paneel 's nachts helemaal uit te zetten.
+- **Gesloten**: het paneel is uit. Zet de schuif *Nachtstand* hoger als je het 's nachts zacht wilt laten gloeien.
 - **Een kwartier voor opening** gaan de vakjes één voor één aan, van onder naar boven.
 - **Bij opening** komt er een zonsopgang van onder naar boven, die eindigt in een regenboog. Daarna speelt de gekozen modus.
 - **Elk heel uur** veegt er een regenboog van boven naar beneden.

@@ -308,7 +308,7 @@ void renderTest() {
 struct Slot { uint16_t start, end; };       // minuten na middernacht, start==end = geen
 Slot sched[7][2];                           // index = tm_wday (0 = zondag)
 bool    schedEnabled = true;
-uint8_t nightBri = 40;                      // 0 = helemaal uit 's nachts
+uint8_t nightBri = 0;                       // nachtstand: 0 = helemaal uit
 bool    manualOverride = false;
 
 static const char* DAY_SHORT[7] = { "zo", "ma", "di", "wo", "do", "vr", "za" };
