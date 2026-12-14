@@ -31,6 +31,10 @@
 #define COLUMN_MAJOR   1
 #define SERPENTINE     1
 
+// Hangt het paneel ondersteboven ten opzichte van de strip?
+//   1 = alles 180 graden gedraaid (geldt voor alle modi en shows), 0 = normaal.
+#define ROTATE_180     1
+
 // Stroombegrenzing: FastLED dimt automatisch als het hierboven komt.
 #define LED_VOLTS      5
 #define MAX_MILLIAMPS  4000

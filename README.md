@@ -72,6 +72,7 @@ De tijd komt via internet (NTP) als de ESP32 op het IoT-netwerk zit. In hotspot-
 | `LEDS_PER_SLOT` | 1 | Aantal leds achter één sleuf |
 | `LED_OFFSET` | 0 | Leds vóór de eerste sleuf |
 | `COLUMN_MAJOR` / `SERPENTINE` | 1 / 1 | Hoe de strip langs de sleuven loopt |
+| `ROTATE_180` | 1 | Draait het hele beeld 180 graden |
 | `MAX_MILLIAMPS` | 4000 | Stroomgrens; FastLED dimt automatisch |
 
-**Klopt de volgorde niet?** Kies de modus **Test**. Dan lichten de vakjes één voor één op, rij voor rij vanaf linksboven (dat vakje is groen). Gaat het op het paneel anders, pas dan `COLUMN_MAJOR`, `SERPENTINE`, `LEDS_PER_SLOT` of `LED_OFFSET` aan.
+**Klopt de volgorde niet?** Kies de modus **Test**. Dan lichten de vakjes één voor één op, rij voor rij vanaf linksboven (dat vakje is groen). Gaat het op het paneel anders, pas dan `ROTATE_180`, `COLUMN_MAJOR`, `SERPENTINE`, `LEDS_PER_SLOT` of `LED_OFFSET` aan.

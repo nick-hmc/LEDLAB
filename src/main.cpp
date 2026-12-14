@@ -63,6 +63,10 @@ void markDirty() { dirty = true; dirtySince = millis(); }
 //  Indeling: sleuf (kolom, rij) -> index op de strip
 // ---------------------------------------------------------------------
 int slotChainIndex(int c, int r) {
+#if ROTATE_180
+  c = GRID_COLS - 1 - c;
+  r = GRID_ROWS - 1 - r;
+#endif
 #if COLUMN_MAJOR
   int line = c, pos = r, len = GRID_ROWS;
 #else
