@@ -37,11 +37,30 @@ const char INDEX_HTML[] PROGMEM = R"HTML(<!DOCTYPE html>
   #status{display:flex;justify-content:space-between;align-items:center;gap:10px}
   #statusTxt{font-weight:600}
   #clock{color:var(--mut);font-variant-numeric:tabular-nums}
-  .week{display:grid;grid-template-columns:34px 1fr 1fr;gap:6px 8px;align-items:center;font-size:14px}
+  .week{display:grid;grid-template-columns:24px minmax(0,1fr) minmax(0,1fr);gap:6px 8px;align-items:center;font-size:14px}
   .week b{color:var(--mut);font-weight:500}
   .rng{display:flex;gap:4px;align-items:center}
   .rng input{flex:1;min-width:0;background:#2c2520;color:var(--txt);border:1px solid var(--line);border-radius:8px;padding:6px 4px;font:inherit;font-size:13px}
+  .rng input::-webkit-calendar-picker-indicator{display:none}
   .two{display:flex;gap:8px;margin-top:10px}.two button{flex:1}
+  [hidden]{display:none!important}
+  .col{display:contents}   /* telefoon: alles onder elkaar */
+  @media (min-width:900px){
+    main{max-width:1800px;padding:20px 24px;display:grid;gap:16px;align-items:start;
+         grid-template-columns:minmax(210px,.8fr) minmax(270px,1.3fr) minmax(350px,1.2fr);
+         grid-template-areas:"head status status" "panel ctl sched"}
+    h1{grid-area:head;align-self:center;margin:0;font-size:24px}
+    #status{grid-area:status;padding:10px 16px;min-height:60px}
+    #panel{grid-area:panel;position:sticky;top:16px}
+    .col{display:flex;flex-direction:column;gap:16px;min-width:0}
+    #ctl{grid-area:ctl} #sched{grid-area:sched}
+    #grid{--h:clamp(340px,calc(100vh - 210px),820px);height:var(--h);width:min(100%,calc(var(--h)*.36))!important;
+          grid-auto-rows:1fr}
+    #panel:has(#paintTools:not([hidden])) #grid{--h:clamp(340px,calc(100vh - 275px),820px)}
+    .cell{aspect-ratio:auto;min-height:0;cursor:pointer}
+    button:hover:not(.on){background:#3a3029}
+    .sw i:hover{border-color:var(--txt)}
+  }
   #dot{width:9px;height:9px;border-radius:50%;background:#555;display:inline-block;margin-left:6px}
 </style>
 </head>
@@ -54,7 +73,7 @@ const char INDEX_HTML[] PROGMEM = R"HTML(<!DOCTYPE html>
     <button id="resume" hidden>Terug naar rooster</button>
   </div>
 
-  <div class="card">
+  <div class="card" id="panel">
     <div id="grid"></div>
     <p class="hint" id="hint">Tik op een vakje voor een rimpeling</p>
     <div class="tools" id="paintTools" hidden>
@@ -64,6 +83,7 @@ const char INDEX_HTML[] PROGMEM = R"HTML(<!DOCTYPE html>
     </div>
   </div>
 
+  <div class="col" id="ctl">
   <div class="card">
     <div class="lbl">Modus</div>
     <div class="modes" id="modes"></div>
@@ -84,9 +104,12 @@ const char INDEX_HTML[] PROGMEM = R"HTML(<!DOCTYPE html>
       <button id="auto">Uit</button>
       <span style="width:auto">elke</span>
       <input type="range" id="autoMin" min="1" max="30">
-      <span id="autoMinTxt" style="width:60px">5 min</span>
+      <span id="autoMinTxt" style="width:60px;white-space:nowrap">5 min</span>
     </div>
   </div>
+  </div>
+
+  <div class="col" id="sched">
   <div class="card">
     <div class="lbl">Openingstijden lab</div>
     <div class="row"><button id="schedEn">Aan</button>
@@ -95,6 +118,7 @@ const char INDEX_HTML[] PROGMEM = R"HTML(<!DOCTYPE html>
     <div class="two"><button id="saveWeek">Opslaan</button></div>
     <div class="two"><button id="showOpen">Opening bekijken</button><button id="showClose">Sluiting bekijken</button></div>
     <p class="hint">Een kwartier voor opening gaan de vakjes één voor één aan, het laatste halfuur loopt een zandloper leeg en elk heel uur komt er een regenboog voorbij.</p>
+  </div>
   </div>
 </main>
 
